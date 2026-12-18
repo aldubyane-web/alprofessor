@@ -205,7 +205,7 @@ app.get(/^\/google[a-zA-Z0-9]+\.html$/, (req, res) => {
 // Search Engine Optimization & Crawlers (robots.txt & sitemap.xml)
 app.get("/robots.txt", (_req, res) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.status(200).send("User-agent: *\nAllow: /\n\nSitemap: https://prof-ai.ai.studio/sitemap.xml\n");
+  res.status(200).send("User-agent: *\nAllow: /\nSitemap: https://prof.alzubyani.com/sitemap.xml\n");
 });
 
 app.get("/sitemap.xml", (_req, res) => {
@@ -213,9 +213,8 @@ app.get("/sitemap.xml", (_req, res) => {
   res.status(200).send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://prof-ai.ai.studio/</loc>
-    <lastmod>${new Date().toISOString().split("T")[0]}</lastmod>
-    <changefreq>daily</changefreq>
+    <loc>https://prof.alzubyani.com/</loc>
+    <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
 </urlset>`);
