@@ -189,6 +189,16 @@ app.get(["/api/health", "/healthz", "/health", "/ping"], (_req, res) => {
   res.status(200).json({ status: "ok", app: "البروفيسور المُعلّم", timestamp: Date.now() });
 });
 
+app.get("/api/env-probe", (_req, res) => {
+  const v = process.env.GEMINI_API_KEY || "";
+  res.json({
+    present: v.length > 0,
+    length: v.length,
+    trimmedLength: v.trim().length,
+    looksLikeGoogleKey: v.trim().startsWith("AIza"),
+  });
+});
+
 // Google Search Console / Domain Verification endpoint (supports both specific codes and any google verification file)
 app.get(["/google1846a1ef8b25dc.html", "/google1846a1ef0b25dc.html"], (req, res) => {
   const filename = req.path.replace(/^\//, "");
