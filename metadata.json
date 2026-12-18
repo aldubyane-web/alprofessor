@@ -1,0 +1,11 @@
+{
+  "name": "البروفيسور المُعلّم",
+  "description": "تطبيق تعليمي ذكي ومجاني 100% لوجه الله تعالى لشرح مناهج وزارة التعليم بالمملكة العربية السعودية وحلول المسائل والتمارين خطوة بخطوة بالصور والصوت لكافة المراحل الدراسية",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
