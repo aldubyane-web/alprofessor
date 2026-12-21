@@ -17,6 +17,13 @@ import {
 } from './types';
 import { GRADES_LIST } from './data/curriculumData';
 import { ProfessorSpeaker } from './utils/speech';
+import {
+  explainLesson,
+  fetchKottbyLesson,
+  generateQuiz,
+  generateFlashcards,
+  askProfessor,
+} from './services/geminiService';
 import { Sparkles, AlertCircle, BookOpen, RotateCcw } from 'lucide-react';
 
 const SAVED_EXPLANATIONS_KEY = 'alprofessor_saved_explanations_v1';
@@ -132,27 +139,21 @@ export default function App() {
     const activePage = payload.metadata?.pageNumber;
 
     try {
-      const response = await fetch('/api/professor/explain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image: payload.image,
-          text: payload.text,
-          stage: activeStage,
-          grade: activeGrade,
-          subject: activeSubject,
-          gender,
-          mode: payload.mode,
-          term: activeTerm,
-          division: activeDivision,
-          pageNumber: activePage,
-          isManualConfirmed: payload.isManualConfirmed || false,
-        }),
+      const json = await explainLesson({
+        image: payload.image,
+        text: payload.text,
+        stage: activeStage,
+        grade: activeGrade,
+        subject: activeSubject,
+        gender,
+        mode: payload.mode,
+        term: activeTerm,
+        division: activeDivision,
+        pageNumber: activePage,
+        isManualConfirmed: payload.isManualConfirmed || false,
       });
 
-      const json = await response.json();
-
-      if (!response.ok || !json.success) {
+      if (!json.success) {
         throw new Error(json.error || 'فشل في الحصول على شرح البروفيسور. يرجى المحاولة مرة أخرى.');
       }
 
@@ -249,23 +250,18 @@ export default function App() {
     setIsSpeaking(false);
 
     try {
-      const response = await fetch('/api/kottby/fetch-lesson', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          stage,
-          grade,
-          subject,
-          term,
-          division: 'عام',
-          gender,
-          lessonTitle: lessonTitle || '',
-          customQuestion: customQuestion || '',
-        }),
+      const json = await fetchKottbyLesson({
+        stage,
+        grade,
+        subject,
+        term,
+        division: 'عام',
+        gender,
+        lessonTitle: lessonTitle || '',
+        customQuestion: customQuestion || '',
       });
 
-      const json = await response.json();
-      if (!response.ok || !json.success) {
+      if (!json.success) {
         throw new Error(json.error || 'تعذر إعداد شرح الدرس حالياً. يرجى المحاولة مرة أخرى.');
       }
 
@@ -311,22 +307,17 @@ export default function App() {
     if (!currentExplanation) return;
     setIsLoadingQuiz(true);
     try {
-      const res = await fetch('/api/professor/generate-quiz', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic: currentExplanation.detectedTitle,
-          context: {
-            question: currentExplanation.extractedQuestion,
-            concept: currentExplanation.conceptExplanation,
-            steps: currentExplanation.stepByStepSolution,
-          },
-          grade: currentExplanation.grade,
-          subject: currentExplanation.subjectIdentified || subject,
-          count: 3,
-        }),
+      const data = await generateQuiz({
+        topic: currentExplanation.detectedTitle,
+        context: {
+          question: currentExplanation.extractedQuestion,
+          concept: currentExplanation.conceptExplanation,
+          steps: currentExplanation.stepByStepSolution,
+        },
+        grade: currentExplanation.grade,
+        subject: currentExplanation.subjectIdentified || subject,
+        count: 3,
       });
-      const data = await res.json();
       if (data.success && data.data) {
         setQuizData(data.data);
       }
@@ -342,20 +333,15 @@ export default function App() {
     if (!currentExplanation) return;
     setIsLoadingFlashcards(true);
     try {
-      const res = await fetch('/api/professor/flashcards', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          topic: currentExplanation.detectedTitle,
-          context: {
-            question: currentExplanation.extractedQuestion,
-            rules: currentExplanation.rulesAndFormulas,
-            concept: currentExplanation.conceptExplanation,
-          },
-          subject: currentExplanation.subjectIdentified || subject,
-        }),
+      const data = await generateFlashcards({
+        topic: currentExplanation.detectedTitle,
+        context: {
+          question: currentExplanation.extractedQuestion,
+          rules: currentExplanation.rulesAndFormulas,
+          concept: currentExplanation.conceptExplanation,
+        },
+        subject: currentExplanation.subjectIdentified || subject,
       });
-      const data = await res.json();
       if (data.success && data.data?.flashcards) {
         setFlashcards(data.data.flashcards);
       }
@@ -386,33 +372,28 @@ export default function App() {
         text: m.text,
       }));
 
-      const res = await fetch('/api/professor/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: userText,
-          contextData: {
-            title: currentExplanation.detectedTitle,
-            question: currentExplanation.extractedQuestion,
-            definition: currentExplanation.conceptDefinition,
-            concept: currentExplanation.conceptExplanation,
-            detailedLesson: currentExplanation.detailedLessonExplanation,
-            rules: currentExplanation.rulesAndFormulas,
-            steps: currentExplanation.stepByStepSolution,
-            examples: currentExplanation.illustrativeExamples,
-            commonMistakes: currentExplanation.commonMistakes,
-            summary: currentExplanation.lessonSummary,
-            finalAnswer: currentExplanation.finalAnswer,
-          },
-          conversationHistory: historyPayload,
-          stage,
-          grade,
-          subject,
-          gender,
-        }),
+      const data = await askProfessor({
+        question: userText,
+        contextData: {
+          title: currentExplanation.detectedTitle,
+          question: currentExplanation.extractedQuestion,
+          definition: currentExplanation.conceptDefinition,
+          concept: currentExplanation.conceptExplanation,
+          detailedLesson: currentExplanation.detailedLessonExplanation,
+          rules: currentExplanation.rulesAndFormulas,
+          steps: currentExplanation.stepByStepSolution,
+          examples: currentExplanation.illustrativeExamples,
+          commonMistakes: currentExplanation.commonMistakes,
+          summary: currentExplanation.lessonSummary,
+          finalAnswer: currentExplanation.finalAnswer,
+        },
+        conversationHistory: historyPayload,
+        stage,
+        grade,
+        subject,
+        gender,
       });
 
-      const data = await res.json();
       if (data.success && data.answer) {
         const profMsg: ChatMessage = {
           id: `prof_${Date.now()}`,

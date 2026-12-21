@@ -2,6 +2,7 @@
 // Engineered to achieve 100% pronunciation accuracy, pedagogical warmth, and complete user control.
 
 import { normalizeArabicForSpeech, splitTextIntoSentences } from './arabicSpeechNormalizer';
+import { synthesizeSpeech } from '../services/geminiService';
 
 export type SpeechLanguage = 'ar-SA' | 'en-US';
 export type AudioEngine = 'ai' | 'device' | 'auto';
@@ -354,35 +355,28 @@ export class ProfessorSpeaker {
         let blobUrl = this.audioCache.get(cacheKey);
 
         if (!blobUrl) {
-          const res = await fetch('/api/professor/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: this.normalizedText.slice(0, 1200),
-              lang: lang.startsWith('en') ? 'en' : 'ar',
-              voiceGender: this.voiceGender,
-            }),
+          const data = await synthesizeSpeech({
+            text: this.normalizedText.slice(0, 1200),
+            lang: lang.startsWith('en') ? 'en' : 'ar',
+            voiceGender: this.voiceGender,
           });
 
-          if (res.ok) {
-            const data = await res.json();
-            if (data.success && data.audioBase64) {
-              const binary = atob(data.audioBase64);
-              const bytes = new Uint8Array(binary.length);
-              for (let i = 0; i < binary.length; i++) {
-                bytes[i] = binary.charCodeAt(i);
-              }
-
-              let audioBlob: Blob;
-              if (data.mimeType && data.mimeType.includes('pcm')) {
-                audioBlob = pcmToWavBlob(bytes, 24000, 1, 16);
-              } else {
-                audioBlob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
-              }
-
-              blobUrl = URL.createObjectURL(audioBlob);
-              this.audioCache.set(cacheKey, blobUrl);
+          if (data.success && data.audioBase64) {
+            const binary = atob(data.audioBase64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+              bytes[i] = binary.charCodeAt(i);
             }
+
+            let audioBlob: Blob;
+            if (data.mimeType && data.mimeType.includes('pcm')) {
+              audioBlob = pcmToWavBlob(bytes, 24000, 1, 16);
+            } else {
+              audioBlob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
+            }
+
+            blobUrl = URL.createObjectURL(audioBlob);
+            this.audioCache.set(cacheKey, blobUrl);
           }
         }
 

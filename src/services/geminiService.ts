@@ -1,14 +1,5 @@
-import express from "express";
-import path from "path";
-import fs from "fs";
-import dotenv from "dotenv";
 import { GoogleGenAI, Type, Modality } from "@google/genai";
-import { normalizeArabicForSpeech } from "./src/utils/arabicSpeechNormalizer";
-
-dotenv.config();
-
-const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -56,10 +47,14 @@ const KOTTBY_DETAILED_LESSON_LINKS: { pattern: RegExp; url: string; title: strin
   { pattern: /موقع|نمط|الأنماط/i, url: "https://www.kottby.net/nmd-1/", title: "الموقع والنمط" },
   { pattern: /أعداد.*حتى 10|اعداد.*حتى 10|أعداد.*حتى ١٠/i, url: "https://www.kottby.net/aladad-1/", title: "الأعداد حتى 10" },
   { pattern: /أعداد.*حتى 20|اعداد.*حتى 20|أعداد.*حتى ٢٠/i, url: "https://www.kottby.net/adad-1/", title: "الأعداد حتى 20" },
-  { pattern: /جمع|طرح.*جمع|الفصل السادس.*رياضيات|حقائق الجمع/i, url: "https://www.kottby.net/%D8%AD%D9%84-%D8%A7%D9%84%D9%81%D8%B5%D9%84-%D8%A7%D9%84%D8%B3%D8%A7%D8%AF%D8%B3-%D8%B1%D9%8A%D8%A7%D8%B6%D9%8A%D8%A7%D8%AA-%D9%81%D9%A1/", title: "درس الجمع وحل الفصل السادس رياضيات" },
+  {
+    pattern: /جمع|طرح.*جمع|الفصل السادس.*رياضيات|حقائق الجمع/i,
+    url: "https://www.kottby.net/%D8%AD%D9%84-%D8%A7%D9%84%D9%81%D8%B5%D9%84-%D8%A7%D9%84%D8%B3%D8%A7%D8%AF%D8%B3-%D8%B1%D9%8A%D8%A7%D8%B6%D9%8A%D8%A7%D8%AA-%D9%81%D9%A1/",
+    title: "درس الجمع وحل الفصل السادس رياضيات",
+  },
 ];
 
-function resolveOfficialKottbyUrl(grade?: string, title?: string, question?: string): string {
+export function resolveOfficialKottbyUrl(grade?: string, title?: string, question?: string): string {
   // 1. Exact grade mapping is priority #1 to ensure direct connection to the specified Kottby URL
   if (grade) {
     const trimmedGrade = grade.trim();
@@ -99,26 +94,15 @@ function resolveOfficialKottbyUrl(grade?: string, title?: string, question?: str
 }
 
 // In-memory cache for synthesized audio to eliminate quota exhaustion and provide instant responses
-const ttsServerCache = new Map<string, { audioBase64: string; mimeType: string }>();
+const ttsCache = new Map<string, { audioBase64: string; mimeType: string }>();
 
-// Body parser with 50mb limit for high-res textbook page photo uploads
-app.use(express.json({ limit: "50mb" }));
-app.use(express.urlencoded({ extended: true, limit: "50mb" }));
-
-// Helper to get Gemini AI client
-function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+// Helper to get browser Gemini AI client using VITE_GEMINI_API_KEY
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = (import.meta.env.VITE_GEMINI_API_KEY || "").trim();
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not configured in the environment.");
+    throw new Error("مفتاح VITE_GEMINI_API_KEY غير مُعدّ في متغيرات البيئة.");
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
+  return new GoogleGenAI({ apiKey });
 }
 
 // Resilient multi-model sequence for high demand (503/429) fallback
@@ -184,153 +168,15 @@ function cleanAndParseJSON(rawText: string): any {
   }
 }
 
-// Fast Health check endpoints for Cloud Run & AI Studio URL validation
-app.get(["/api/health", "/healthz", "/health", "/ping"], (_req, res) => {
-  res.status(200).json({ status: "ok", app: "البروفيسور المُعلّم", timestamp: Date.now() });
-});
-
-app.get("/api/env-probe", (_req, res) => {
-  const v = process.env.GEMINI_API_KEY || "";
-  res.json({
-    present: v.length > 0,
-    length: v.length,
-    trimmedLength: v.trim().length,
-    looksLikeGoogleKey: v.trim().startsWith("AIza"),
-  });
-});
-
-// Google Search Console / Domain Verification endpoint (supports both specific codes and any google verification file)
-app.get(["/google1846a1ef8b25dc.html", "/google1846a1ef0b25dc.html"], (req, res) => {
-  const filename = req.path.replace(/^\//, "");
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.status(200).send(`google-site-verification: ${filename}`);
-});
-
-app.get(/^\/google[a-zA-Z0-9]+\.html$/, (req, res) => {
-  const filename = req.path.replace(/^\//, "");
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.status(200).send(`google-site-verification: ${filename}`);
-});
-
-// Search Engine Optimization & Crawlers (robots.txt & sitemap.xml)
-app.get("/robots.txt", (_req, res) => {
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.status(200).send("User-agent: *\nAllow: /\nSitemap: https://prof.alzubyani.com/sitemap.xml\n");
-});
-
-app.get("/sitemap.xml", (_req, res) => {
-  res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  res.status(200).send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://prof.alzubyani.com/</loc>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
-  </url>
-</urlset>`);
-});
-
-// Text-to-Speech (TTS) Endpoint with Gemini 3.1 Flash TTS + Audio Normalizer
-app.post("/api/professor/tts", async (req, res) => {
-  try {
-    const { text, lang = "ar", voiceGender = "male" } = req.body;
-    if (!text || typeof text !== "string") {
-      return res.status(400).json({ error: "يرجى تزويد النص المطلوب قراءته صوتياً." });
-    }
-
-    const isEng = lang.startsWith("en");
-    // Normalize text into pure pedagogical speech, converting numbers and symbols into spoken words
-    const speechText = isEng
-      ? text
-          .replace(/[#*`_~[\](){}]/g, " ")
-          .replace(/https?:\/\/[^\s]+/g, "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 1500)
-      : normalizeArabicForSpeech(text).slice(0, 1500);
-
-    if (!speechText) {
-      return res.status(400).json({ error: "النص المطلوب فارغ بعد المعالجة." });
-    }
-
-    // Check server in-memory cache
-    const cacheKey = `${lang}_${voiceGender}_${speechText}`;
-    if (ttsServerCache.has(cacheKey)) {
-      const cached = ttsServerCache.get(cacheKey)!;
-      return res.json({
-        success: true,
-        audioBase64: cached.audioBase64,
-        mimeType: cached.mimeType,
-        cached: true,
-      });
-    }
-
-    const ai = getGeminiClient();
-
-    // Select natural prebuilt voices for Gemini 3.1 Flash TTS:
-    // Male: Charon (Authoritative, eloquent Professor) or Puck
-    // Female: Kore (Warm, crystal-clear, encouraging Teacher) or Zephyr
-    let chosenVoice = "Charon";
-    if (isEng) {
-      chosenVoice = voiceGender === "female" ? "Zephyr" : "Puck";
-    } else {
-      chosenVoice = voiceGender === "female" ? "Kore" : "Charon";
-    }
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
-      contents: [{ parts: [{ text: speechText }] }],
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: chosenVoice,
-            },
-          },
-        },
-      },
-    });
-
-    const candidate = response.candidates?.[0];
-    const audioPart = candidate?.content?.parts?.find((p: any) => p.inlineData?.data);
-    if (audioPart?.inlineData?.data) {
-      const audioData = {
-        audioBase64: audioPart.inlineData.data,
-        mimeType: audioPart.inlineData.mimeType || "audio/pcm;rate=24000",
-      };
-
-      // Cache up to 150 audio items in memory to preserve quota
-      if (ttsServerCache.size > 150) {
-        const firstKey = ttsServerCache.keys().next().value;
-        if (firstKey) ttsServerCache.delete(firstKey);
-      }
-      ttsServerCache.set(cacheKey, audioData);
-
-      return res.json({
-        success: true,
-        audioBase64: audioData.audioBase64,
-        mimeType: audioData.mimeType,
-        voiceUsed: chosenVoice,
-        normalizedText: speechText,
-      });
-    }
-
-    return res.json({
-      success: false,
-      fallback: true,
-      message: "لم يتم إنشاء ملف الصوت من النموذج، سيتم استخدام محرك الصوت المحلي كبديل فوري.",
-      normalizedText: speechText,
-    });
-  } catch (error: any) {
-    console.warn("TTS API fallback notification:", error?.message);
-    return res.json({
-      success: false,
-      fallback: true,
-      error: error?.message || "TTS error",
-    });
-  }
-});
+function isServiceBusyError(error: any): boolean {
+  const msg = String(error?.message || "");
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("high demand") ||
+    error?.status === 503
+  );
+}
 
 // Shared response schema builder conforming to Ministry of Education & Kottby standard breakdown:
 // 1. Concept Definition (المفهوم والتعريف)
@@ -568,30 +414,162 @@ function getProfessorResponseSchema() {
   };
 }
 
-// Main Explanation Endpoint - Analyzes Image/Text and delivers the Professor's structured teaching
-app.post("/api/professor/explain", async (req, res) => {
-  try {
-    const {
-      image, // base64 data url or base64 string
-      text, // student query or typed question
-      stage = "middle", // 'elementary' | 'middle' | 'high'
-      grade = "الصف الثاني متوسط",
-      subject = "الرياضيات",
-      division = "عام",
-      gender = "boy", // 'boy' | 'girl'
-      mode = "comprehensive", // 'simplified' | 'detailed' | 'examples' | 'engaging' | 'exam_prep' | 'step_by_step' | 'concept_only'
-      term = "الفصل الدراسي الثاني",
-      pageNumber,
-      isManualConfirmed = false,
-    } = req.body;
+// 1. Text-to-Speech (TTS) with Gemini 3.1 Flash TTS + Audio Normalizer
+export async function synthesizeSpeech(params: {
+  text: string;
+  lang?: string;
+  voiceGender?: "male" | "female";
+}): Promise<{
+  success: boolean;
+  audioBase64?: string;
+  mimeType?: string;
+  cached?: boolean;
+  fallback?: boolean;
+  message?: string;
+  normalizedText?: string;
+  voiceUsed?: string;
+  error?: string;
+}> {
+  const { text, lang = "ar", voiceGender = "male" } = params;
+  if (!text || typeof text !== "string") {
+    return {
+      success: false,
+      fallback: true,
+      error: "يرجى تزويد النص المطلوب قراءته صوتياً.",
+    };
+  }
 
-    if (!image && !text) {
-      return res.status(400).json({ error: "يرجى تزويد صورة للصفحة/السؤال أو كتابة نص المسألة." });
+  try {
+    const isEng = lang.startsWith("en");
+    const speechText = isEng
+      ? text
+          .replace(/[#*`_~[\](){}]/g, " ")
+          .replace(/https?:\/\/[^\s]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 1500)
+      : normalizeArabicForSpeech(text).slice(0, 1500);
+
+    if (!speechText) {
+      return {
+        success: false,
+        fallback: true,
+        error: "النص المطلوب فارغ بعد المعالجة.",
+      };
+    }
+
+    const cacheKey = `${lang}_${voiceGender}_${speechText}`;
+    if (ttsCache.has(cacheKey)) {
+      const cached = ttsCache.get(cacheKey)!;
+      return {
+        success: true,
+        audioBase64: cached.audioBase64,
+        mimeType: cached.mimeType,
+        cached: true,
+      };
     }
 
     const ai = getGeminiClient();
 
-    // Build specialized pedagogical system instruction
+    let chosenVoice = "Charon";
+    if (isEng) {
+      chosenVoice = voiceGender === "female" ? "Zephyr" : "Puck";
+    } else {
+      chosenVoice = voiceGender === "female" ? "Kore" : "Charon";
+    }
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3.1-flash-tts-preview",
+      contents: [{ parts: [{ text: speechText }] }],
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: chosenVoice,
+            },
+          },
+        },
+      },
+    });
+
+    const candidate = response.candidates?.[0];
+    const audioPart = candidate?.content?.parts?.find((p: any) => p.inlineData?.data);
+    if (audioPart?.inlineData?.data) {
+      const audioData = {
+        audioBase64: audioPart.inlineData.data,
+        mimeType: audioPart.inlineData.mimeType || "audio/pcm;rate=24000",
+      };
+
+      if (ttsCache.size > 150) {
+        const firstKey = ttsCache.keys().next().value;
+        if (firstKey) ttsCache.delete(firstKey);
+      }
+      ttsCache.set(cacheKey, audioData);
+
+      return {
+        success: true,
+        audioBase64: audioData.audioBase64,
+        mimeType: audioData.mimeType,
+        voiceUsed: chosenVoice,
+        normalizedText: speechText,
+      };
+    }
+
+    return {
+      success: false,
+      fallback: true,
+      message: "لم يتم إنشاء ملف الصوت من النموذج، سيتم استخدام محرك الصوت المحلي كبديل فوري.",
+      normalizedText: speechText,
+    };
+  } catch (error: any) {
+    console.warn("TTS API fallback notification:", error?.message);
+    return {
+      success: false,
+      fallback: true,
+      error: error?.message || "TTS error",
+    };
+  }
+}
+
+// 2. Main Explanation - Analyzes Image/Text and delivers the Professor's structured teaching
+export async function explainLesson(params: {
+  image?: string;
+  text?: string;
+  stage?: string;
+  grade?: string;
+  subject?: string;
+  division?: string;
+  gender?: string;
+  mode?: string;
+  term?: string;
+  pageNumber?: string | number;
+  isManualConfirmed?: boolean;
+}) {
+  const {
+    image,
+    text,
+    stage = "middle",
+    grade = "الصف الثاني متوسط",
+    subject = "الرياضيات",
+    division = "عام",
+    gender = "boy",
+    mode = "comprehensive",
+    term = "الفصل الدراسي الثاني",
+    pageNumber,
+    isManualConfirmed = false,
+  } = params;
+
+  if (!image && !text) {
+    return {
+      success: false as const,
+      error: "يرجى تزويد صورة للصفحة/السؤال أو كتابة نص المسألة.",
+    };
+  }
+
+  try {
+    const ai = getGeminiClient();
+
     const genderSalutation = gender === "girl" ? "يا بنيتي المبدعة / يا بطلة" : "يا بني الرائع / يا بطل";
     const stageTitle = stage === "elementary" ? "المرحلة الابتدائية" : stage === "middle" ? "المرحلة المتوسطة" : "المرحلة الثانوية";
 
@@ -676,9 +654,7 @@ ${modePedagogicalInstruction}
 
     const contents: any = [];
 
-    // If an image was supplied
     if (image) {
-      // Clean base64 string
       let mimeType = "image/jpeg";
       let base64Data = image;
 
@@ -734,7 +710,6 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 
     const parsed = cleanAndParseJSON(response.text || "{}");
 
-    // Ensure ktbbyReference fallback with honest AI attribution & no invented page numbers
     const detectedSubj = parsed.subjectIdentified || subject;
     const detectedGrd = parsed.gradeIdentified || grade;
     const detectedTtl = parsed.detectedTitle || "الدرس";
@@ -754,37 +729,43 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
       searchQuery: `${detectedTtl} ${detectedGrd} ${detectedSubj} كتبي`,
     };
 
-    return res.json({ success: true, data: parsed });
+    return { success: true as const, data: parsed };
   } catch (error: any) {
-    console.error("Error in /api/professor/explain:", error);
-    const msg = String(error?.message || "");
-    const is503 = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || error?.status === 503;
-    return res.status(is503 ? 503 : 500).json({
-      success: false,
+    console.error("Error in explainLesson:", error);
+    const is503 = isServiceBusyError(error);
+    return {
+      success: false as const,
       isServerBusy: is503,
       error: is503
         ? "النظام مشغول حالياً نظراً لارتفاع الضغط على خوادم الذكاء الاصطناعي، يرجى المحاولة بعد قليل."
-        : error.message || "حدث خطأ أثناء معالجة طلب الشرح مع البروفيسور.",
-    });
+        : error?.message || "حدث خطأ أثناء معالجة طلب الشرح مع البروفيسور.",
+    };
   }
-});
+}
 
-// Dedicated Lesson Explanation Endpoint linked with Official Kottby Grade/Book URL
-// Produces a comprehensive AI explanation aligned with the Saudi curriculum
-// (Never claims verbatim fetching from Kottby or invents page numbers)
-app.post("/api/kottby/fetch-lesson", async (req, res) => {
+// 3. Dedicated Lesson Explanation linked with Official Kottby Grade/Book URL
+export async function fetchKottbyLesson(params: {
+  stage?: string;
+  grade?: string;
+  subject?: string;
+  term?: string;
+  division?: string;
+  gender?: string;
+  lessonTitle?: string;
+  customQuestion?: string;
+}) {
+  const {
+    stage = "middle",
+    grade = "الصف الثاني متوسط",
+    subject = "الرياضيات",
+    term = "الفصل الدراسي الثاني",
+    division = "عام",
+    gender = "boy",
+    lessonTitle = "",
+    customQuestion = "",
+  } = params;
+
   try {
-    const {
-      stage = "middle",
-      grade = "الصف الثاني متوسط",
-      subject = "الرياضيات",
-      term = "الفصل الدراسي الثاني",
-      division = "عام",
-      gender = "boy",
-      lessonTitle = "",
-      customQuestion = "",
-    } = req.body;
-
     const ai = getGeminiClient();
     const exactOfficialKottbyUrl = resolveOfficialKottbyUrl(grade, lessonTitle, customQuestion);
     const stageTitle = stage === "elementary" ? "المرحلة الابتدائية" : stage === "middle" ? "المرحلة المتوسطة" : "المرحلة الثانوية";
@@ -852,33 +833,35 @@ ${customQuestion ? `- مسألة أو تمرين محدد: "${customQuestion}"` 
       searchQuery: `${parsed.detectedTitle || lessonTitle} ${grade} ${subject} كتبي`,
     };
 
-    return res.json({
-      success: true,
+    return {
+      success: true as const,
       data: parsed,
       kottbyUrl: exactOfficialKottbyUrl,
-    });
+    };
   } catch (error: any) {
-    console.error("Error in /api/kottby/fetch-lesson:", error);
-    const msg = String(error?.message || "");
-    const is503 = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || error?.status === 503;
-    return res.status(is503 ? 503 : 500).json({
-      success: false,
+    console.error("Error in fetchKottbyLesson:", error);
+    const is503 = isServiceBusyError(error);
+    return {
+      success: false as const,
       isServerBusy: is503,
       error: is503
         ? "خوادم معالجة المحتوى مشغولة حالياً، يرجى المحاولة بعد لحظات."
-        : error.message || "حدث خطأ أثناء إعداد شرح الدرس.",
-    });
+        : error?.message || "حدث خطأ أثناء إعداد شرح الدرس.",
+    };
   }
-});
+}
 
-// Dedicated Image Analysis & OCR Endpoint - Fast OCR & Smart Metadata extraction
-app.post("/api/professor/analyze-image", async (req, res) => {
+// 4. Dedicated Image Analysis & OCR - Fast OCR & Smart Metadata extraction
+export async function analyzeImage(params: { image: string; manualHints?: any }) {
+  const { image } = params;
+  if (!image) {
+    return {
+      success: false as const,
+      error: "يرجى تزويد صورة للصفحة للتعرف عليها.",
+    };
+  }
+
   try {
-    const { image, manualHints } = req.body;
-    if (!image) {
-      return res.status(400).json({ error: "يرجى تزويد صورة للصفحة للتعرف عليها." });
-    }
-
     const ai = getGeminiClient();
 
     let mimeType = "image/jpeg";
@@ -1002,29 +985,31 @@ app.post("/api/professor/analyze-image", async (req, res) => {
       parsed.confirmationMessage = `تم تحديد ${parsed.gradeIdentified || "الصف الدراسي"} — ${parsed.subjectIdentified || "المادة"} — ${parsed.termIdentified || "الفصل الدراسي"}`;
     }
 
-    return res.json({ success: true, data: parsed });
+    return { success: true as const, data: parsed };
   } catch (err: any) {
-    console.error("Error in analyze-image:", err);
-    const msg = String(err?.message || "");
-    const is503 = msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand") || err?.status === 503;
-    return res.status(is503 ? 503 : 500).json({
-      success: false,
+    console.error("Error in analyzeImage:", err);
+    const is503 = isServiceBusyError(err);
+    return {
+      success: false as const,
       isServerBusy: is503,
       error: is503
         ? "النظام مشغول حالياً نظراً لارتفاع الضغط على الخوادم، يرجى المحاولة بعد قليل."
-        : err.message || "حدث خطأ أثناء فحص وقراءة الصورة.",
-    });
+        : err?.message || "حدث خطأ أثناء فحص وقراءة الصورة.",
+    };
   }
-});
+}
 
-// Dedicated Translation Endpoint to convert any Arabic explanation to English or vice versa
-app.post("/api/professor/translate-explanation", async (req, res) => {
+// 5. Dedicated Translation to convert any Arabic explanation to English or vice versa
+export async function translateExplanation(params: {
+  explanation: any;
+  targetLang?: "en" | "ar";
+}) {
+  const { explanation, targetLang = "en" } = params;
+  if (!explanation) {
+    return { success: false as const, error: "Explanation data is required." };
+  }
+
   try {
-    const { explanation, targetLang = "en" } = req.body;
-    if (!explanation) {
-      return res.status(400).json({ error: "Explanation data is required." });
-    }
-
     const ai = getGeminiClient();
     const prompt = `
 Translate and adapt the following Saudi curriculum AI educational explanation into ${targetLang === "en" ? "English" : "Arabic"}.
@@ -1110,30 +1095,38 @@ ${JSON.stringify(explanation, null, 2)}
     });
 
     const parsed = cleanAndParseJSON(response.text || "{}");
-    return res.json({ success: true, data: parsed });
+    return { success: true as const, data: parsed };
   } catch (error: any) {
-    console.error("Error in /api/professor/translate-explanation:", error);
-    return res.status(500).json({ error: error.message });
+    console.error("Error in translateExplanation:", error);
+    return { success: false as const, error: error?.message || "Translation error" };
   }
-});
+}
 
-// Follow-up Q&A with the Professor ("اسأل البروفيسور")
-app.post("/api/professor/ask", async (req, res) => {
+// 6. Follow-up Q&A with the Professor ("اسأل البروفيسور")
+export async function askProfessor(params: {
+  question: string;
+  contextData?: any;
+  conversationHistory?: { role: string; text: string }[];
+  stage?: string;
+  grade?: string;
+  subject?: string;
+  gender?: string;
+}) {
+  const {
+    question,
+    contextData,
+    conversationHistory = [],
+    stage = "middle",
+    grade = "الثاني متوسط",
+    subject = "math",
+    gender = "boy",
+  } = params;
+
+  if (!question) {
+    return { success: false as const, error: "يرجى كتابة سؤالك للبروفيسور." };
+  }
+
   try {
-    const {
-      question,
-      contextData, // context from previous explanation
-      conversationHistory = [],
-      stage = "middle",
-      grade = "الثاني متوسط",
-      subject = "math",
-      gender = "boy",
-    } = req.body;
-
-    if (!question) {
-      return res.status(400).json({ error: "يرجى كتابة سؤالك للبروفيسور." });
-    }
-
     const ai = getGeminiClient();
     const genderSalutation = gender === "girl" ? "يا بنيتي الذكية" : "يا بني البطل";
 
@@ -1153,7 +1146,7 @@ ${JSON.stringify(contextData || {})}
 - استخدم التنسيق العربي الواضح والأنيق (عناوين قصيرة، نقاط، خطوات مرقّمة، وأمثلة واضحة).
 `;
 
-    const formattedHistory = conversationHistory.map((item: any) => ({
+    const formattedHistory = conversationHistory.map((item) => ({
       role: item.role === "user" ? "user" : "model",
       parts: [{ text: item.text }],
     }));
@@ -1171,22 +1164,30 @@ ${JSON.stringify(contextData || {})}
       },
     });
 
-    return res.json({
-      success: true,
+    return {
+      success: true as const,
       answer: response.text,
-    });
+    };
   } catch (error: any) {
-    console.error("Error in /api/professor/ask:", error);
-    return res.status(500).json({
-      error: error.message || "حدث خطأ أثناء إجابة البروفيسور.",
-    });
+    console.error("Error in askProfessor:", error);
+    return {
+      success: false as const,
+      error: error?.message || "حدث خطأ أثناء إجابة البروفيسور.",
+    };
   }
-});
+}
 
-// Interactive Quiz Generation on the current concept
-app.post("/api/professor/generate-quiz", async (req, res) => {
+// 7. Interactive Quiz Generation on the current concept
+export async function generateQuiz(params: {
+  topic?: string;
+  context?: any;
+  grade?: string;
+  subject?: string;
+  count?: number;
+}) {
+  const { topic, context, grade, subject, count = 3 } = params;
+
   try {
-    const { topic, context, grade, subject, count = 3 } = req.body;
     const ai = getGeminiClient();
 
     const systemPrompt = `
@@ -1234,19 +1235,25 @@ app.post("/api/professor/generate-quiz", async (req, res) => {
     });
 
     const parsed = cleanAndParseJSON(response.text || "{}");
-    return res.json({ success: true, data: parsed });
+    return { success: true as const, data: parsed };
   } catch (error: any) {
-    console.error("Error in /api/professor/generate-quiz:", error);
-    return res.status(500).json({
-      error: error.message || "حدث خطأ أثناء إنشاء الاختبار.",
-    });
+    console.error("Error in generateQuiz:", error);
+    return {
+      success: false as const,
+      error: error?.message || "حدث خطأ أثناء إنشاء الاختبار.",
+    };
   }
-});
+}
 
-// Flashcards & Summary generation
-app.post("/api/professor/flashcards", async (req, res) => {
+// 8. Flashcards & Summary generation
+export async function generateFlashcards(params: {
+  topic?: string;
+  context?: any;
+  subject?: string;
+}) {
+  const { topic, context } = params;
+
   try {
-    const { topic, context, subject } = req.body;
     const ai = getGeminiClient();
 
     const response = await generateContentWithResilience(ai, {
@@ -1277,59 +1284,9 @@ app.post("/api/professor/flashcards", async (req, res) => {
     });
 
     const parsed = cleanAndParseJSON(response.text || "{}");
-    return res.json({ success: true, data: parsed });
+    return { success: true as const, data: parsed };
   } catch (error: any) {
-    console.error("Error in /api/professor/flashcards:", error);
-    return res.status(500).json({ error: error.message });
+    console.error("Error in generateFlashcards:", error);
+    return { success: false as const, error: error?.message || "Flashcards error" };
   }
-});
-
-// Setup Vite middleware or static serving
-async function setupVite() {
-  if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    const cwdDist = path.join(process.cwd(), "dist");
-    const dirDist = path.join(__dirname, "dist");
-    const selfDist = __dirname;
-
-    let distPath = cwdDist;
-    if (fs.existsSync(path.join(cwdDist, "index.html"))) {
-      distPath = cwdDist;
-    } else if (fs.existsSync(path.join(dirDist, "index.html"))) {
-      distPath = dirDist;
-    } else if (fs.existsSync(path.join(selfDist, "index.html"))) {
-      distPath = selfDist;
-    }
-
-    app.use(
-      express.static(distPath, {
-        maxAge: "1d",
-        immutable: false,
-        index: "index.html",
-      })
-    );
-
-    app.get("*", (_req, res) => {
-      const indexPath = path.join(distPath, "index.html");
-      if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
-      } else {
-        res.status(200).send("<!DOCTYPE html><html><head><title>البروفيسور المُعلّم</title></head><body><h1>البروفيسور المُعلّم</h1><p>جارٍ تجهيز التطبيق...</p></body></html>");
-      }
-    });
-  }
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`🎓 خادم «البروفيسور المُعلّم» يعمل بنجاح على المنفذ http://localhost:${PORT}`);
-  });
 }
-
-setupVite().catch((err) => {
-  console.error("Failed to start server:", err);
-});

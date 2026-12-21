@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { analyzeImage } from '../services/geminiService';
 import {
   Camera,
   Upload,
@@ -71,16 +72,10 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     setIsAnalyzingImage(true);
     setAnalysisError(null);
     try {
-      const res = await fetch('/api/professor/analyze-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image: imgData,
-        }),
+      const json = await analyzeImage({
+        image: imgData,
       });
-
-      const json = await res.json();
-      if (res.ok && json.success && json.data) {
+      if (json.success && json.data) {
         let detectedStage: StageKey = stage;
         if (['elementary', 'middle', 'high'].includes(json.data.stageIdentified)) {
           detectedStage = json.data.stageIdentified as StageKey;

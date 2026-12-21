@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { translateExplanation } from '../services/geminiService';
 import {
   BookOpen,
   Calculator,
@@ -158,32 +159,26 @@ export const ProfessorBoard: React.FC<ProfessorBoardProps> = ({
 
     setIsTranslating(true);
     try {
-      const res = await fetch('/api/professor/translate-explanation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          explanation: {
-            detectedTitle: explanation.detectedTitle,
-            subjectIdentified: explanation.subjectIdentified,
-            extractedQuestion: explanation.extractedQuestion,
-            professorGreeting: explanation.professorGreeting,
-            conceptExplanation: explanation.conceptExplanation,
-            rulesAndFormulas: explanation.rulesAndFormulas,
-            stepByStepSolution: explanation.stepByStepSolution,
-            finalAnswer: explanation.finalAnswer,
-            howWeReachedResult: explanation.howWeReachedResult,
-            realWorldConnection: explanation.realWorldConnection,
-            commonMistakes: explanation.commonMistakes,
-            keyTermsSimplified: explanation.keyTermsSimplified,
-            professorTip: explanation.professorTip,
-            practiceQuestion: explanation.practiceQuestion,
-            audioScript: explanation.audioScript,
-          },
-          targetLang: 'en',
-        }),
+      const json = await translateExplanation({
+        explanation: {
+          detectedTitle: explanation.detectedTitle,
+          subjectIdentified: explanation.subjectIdentified,
+          extractedQuestion: explanation.extractedQuestion,
+          professorGreeting: explanation.professorGreeting,
+          conceptExplanation: explanation.conceptExplanation,
+          rulesAndFormulas: explanation.rulesAndFormulas,
+          stepByStepSolution: explanation.stepByStepSolution,
+          finalAnswer: explanation.finalAnswer,
+          howWeReachedResult: explanation.howWeReachedResult,
+          realWorldConnection: explanation.realWorldConnection,
+          commonMistakes: explanation.commonMistakes,
+          keyTermsSimplified: explanation.keyTermsSimplified,
+          professorTip: explanation.professorTip,
+          practiceQuestion: explanation.practiceQuestion,
+          audioScript: explanation.audioScript,
+        },
+        targetLang: 'en',
       });
-
-      const json = await res.json();
       if (json.success && json.data) {
         const updated: ProfessorExplanation = {
           ...explanation,
