@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
+import { SUBJECTS_LIST } from "../data/curriculumData";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -544,6 +545,9 @@ export async function explainLesson(params: {
   mode?: string;
   term?: string;
   pageNumber?: string | number;
+  unitNumber?: string;
+  unitTitle?: string;
+  bookSeries?: string;
   isManualConfirmed?: boolean;
 }) {
   const {
@@ -557,6 +561,9 @@ export async function explainLesson(params: {
     mode = "comprehensive",
     term = "الفصل الدراسي الثاني",
     pageNumber,
+    unitNumber,
+    unitTitle,
+    bookSeries,
     isManualConfirmed = false,
   } = params;
 
@@ -570,23 +577,28 @@ export async function explainLesson(params: {
   try {
     const ai = getGeminiClient();
 
+    const resolvedSubject = resolveSubjectDisplayName(subject);
+    const safeBookSeries =
+      bookSeries && isBookSeriesCompatibleWithStage(bookSeries, stage)
+        ? bookSeries.trim()
+        : "";
     const genderSalutation = gender === "girl" ? "يا بنيتي المبدعة / يا بطلة" : "يا بني الرائع / يا بطل";
     const stageTitle = stage === "elementary" ? "المرحلة الابتدائية" : stage === "middle" ? "المرحلة المتوسطة" : "المرحلة الثانوية";
 
-    const manualPrioritySection = isManualConfirmed
-      ? `
-⚠️ أولوية الاختيار اليدوي المعتمدة قطعيّاً (Strict Manual Override Mandate):
-المستخدم قام باعتماد وتعديل البيانات يدوياً، وتُعطى الأولوية الكاملة والمطلقة لهذه البيانات دون أي تغيير:
+    const manualPrioritySection = `
+⚠️ أولوية اختيار الطالب المعتمدة قطعيّاً (المصدر الأساسي للحقيقة):
+المرحلة والصف والمادة التي اختارها الطالب في التطبيق هي المرجع النهائي والأوحد — لا تتجاوزها أبداً بتخمين متعارض من الصورة:
 - المرحلة الدراسية المعتمدة: ${stageTitle}
 - الصف الدراسي المعتمد: ${grade}
 - الفرع / المسار المعتمد: ${division}
-- المادة الدراسية المعتمدة: ${subject}
+- المادة الدراسية المعتمدة: ${resolvedSubject}
 - الفصل الدراسي المعتمد: ${term}
-${pageNumber ? `- رقم الصفحة المعتمد من الطالب: ${pageNumber}` : ""}
-أنت ملتزم بهذه البيانات كمرجع نهائي للحل والشرح، ولا تغيّرها. اشرح المسألة أو الدرس شرحاً مطوّلاً ومفصّلاً متوافقاً مع المنهج السعودي لهذا الصف وهذه المادة تحديداً، ولا تختلق أبداً أي رقم صفحة غير موجود في الصورة أو مدخلات الطالب.
-`
-      : `
-إذا ظهرت في الصورة أو الصفحة مرحلة أو صف أو مادة محددة، يمكنك التعرف عليها تلقائياً بدقة، وتقديم شرح ذكاء اصطناعي متوافق مع المنهج السعودي مع الإشارة إلى رابط المصدر الرسمي للصف/الكتاب في منصة كتبي (www.kottby.net) ومنصة مكتبتي كمرجع ثانٍ بالاسم فقط. لا تخمّن أي رقم صفحة ما لم يكن ظاهراً بوضوح في الصورة المرفوعة.
+${unitNumber ? `- رقم الوحدة المطبوع أعلى الصفحة: ${unitNumber}` : ""}
+${unitTitle ? `- عنوان الوحدة: ${unitTitle}` : ""}
+${safeBookSeries ? `- سلسلة الكتاب المطبوعة والمتوافقة مع المرحلة: ${safeBookSeries}` : ""}
+${pageNumber ? `- رقم الصفحة: ${pageNumber}` : ""}
+${isManualConfirmed ? "- قام الطالب بتأكيد ومراجعة البيانات يدوياً." : ""}
+التزم بهذه المرحلة وهذا الصف وهذه المادة تماماً، ولا تذكر أبداً أي سلسلة كتاب تتعارض مع المرحلة الدراسية المختارة، ولا تختلق أبداً أي رقم صفحة غير موجود في الصورة أو مدخلات الطالب.
 `;
 
     const modePedagogicalInstruction = `
@@ -710,20 +722,36 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 
     const parsed = cleanAndParseJSON(response.text || "{}");
 
-    const detectedSubj = parsed.subjectIdentified || subject;
-    const detectedGrd = parsed.gradeIdentified || grade;
-    const detectedTtl = parsed.detectedTitle || "الدرس";
+    const detectedSubj = resolvedSubject || parsed.subjectIdentified || subject;
+    const detectedGrd = grade || parsed.gradeIdentified;
+    const rawDetectedTtl = String(parsed.detectedTitle || "").trim();
+    const detectedTtl =
+      rawDetectedTtl && !isPlaceholderLessonTitle(rawDetectedTtl)
+        ? rawDetectedTtl
+        : unitTitle?.trim() || (unitNumber ? `الوحدة ${unitNumber}` : "الدرس");
     const exactOfficialKottbyUrl = resolveOfficialKottbyUrl(detectedGrd, detectedTtl, parsed.extractedQuestion || text);
     const verifiedPageNumber = pageNumber ? String(pageNumber).trim() : (image && parsed.pageNumber ? String(parsed.pageNumber).trim() : "");
 
+    parsed.stageIdentified = stage;
+    parsed.gradeIdentified = detectedGrd;
+    parsed.subjectIdentified = detectedSubj;
+    parsed.termIdentified = term;
+    parsed.detectedTitle = detectedTtl;
     parsed.pageNumber = verifiedPageNumber;
+    const resolvedUnitChapter =
+      unitNumber || unitTitle
+        ? [unitNumber ? `الوحدة ${unitNumber}` : "", unitTitle || ""].filter(Boolean).join(" — ")
+        : parsed.ktbbyReference?.unitChapter || parsed.unitChapter || "الوحدة الدراسية المقررة";
+    parsed.unitChapter = resolvedUnitChapter;
     parsed.ktbbyReference = {
       sourceName: "منصة كتبي التعليمية • منصة مكتبتي",
       sourceUrl: exactOfficialKottbyUrl,
-      officialBookTitle: `مقرر ${detectedSubj} - ${detectedGrd} - ${term}`,
+      officialBookTitle: safeBookSeries
+        ? `${safeBookSeries} — ${detectedSubj} - ${detectedGrd} - ${term}`
+        : `مقرر ${detectedSubj} - ${detectedGrd} - ${term}`,
       curriculumStandard: "شرح ذكاء اصطناعي متوافق مع المنهج السعودي",
-      unitChapter: parsed.ktbbyReference?.unitChapter || parsed.unitChapter || "الوحدة الدراسية المقررة",
-      lessonTitle: parsed.ktbbyReference?.lessonTitle || detectedTtl,
+      unitChapter: resolvedUnitChapter,
+      lessonTitle: detectedTtl,
       pageNumber: verifiedPageNumber,
       verifiedSummary: `هذا الشرح هو شرح ذكاء اصطناعي متوافق مع المنهج السعودي لدرس «${detectedTtl}». رابط المصدر الرسمي للصف/الكتاب متوفر في منصة كتبي التعليمية (www.kottby.net)، مع الإشارة إلى منصة مكتبتي كمرجع ثانٍ.`,
       searchQuery: `${detectedTtl} ${detectedGrd} ${detectedSubj} كتبي`,
@@ -851,9 +879,132 @@ ${customQuestion ? `- مسألة أو تمرين محدد: "${customQuestion}"` 
   }
 }
 
-// 4. Dedicated Image Analysis & OCR - Fast OCR & Smart Metadata extraction
-export async function analyzeImage(params: { image: string; manualHints?: any }) {
-  const { image } = params;
+// Recognition helpers: strict source-of-truth & anti-placeholder rules
+function resolveSubjectDisplayName(subject?: string): string {
+  if (!subject) return "المادة الدراسية";
+  const trimmed = subject.trim();
+  const match = SUBJECTS_LIST.find(
+    (s) => s.id === trimmed || s.name === trimmed || s.englishName.toLowerCase() === trimmed.toLowerCase()
+  );
+  return match ? match.name : trimmed;
+}
+
+function isPlaceholderLessonTitle(title?: string): boolean {
+  if (!title) return true;
+  const cleaned = title.replace(/[\u064B-\u0652«»"':.\-_\s]/g, "").toLowerCase();
+  const placeholders = [
+    "",
+    "عنوانالدرس",
+    "اسمالدرس",
+    "الدرس",
+    "درس",
+    "الدرسمصور",
+    "الدرسالمصور",
+    "درسمصور",
+    "درسمقرر",
+    "الدرسمقرر",
+    "lessontitle",
+    "untitled",
+    "title",
+    "lesson",
+    "unknown",
+    "غيرمعروف",
+    "غيرمحدد",
+  ];
+  return placeholders.includes(cleaned);
+}
+
+function isBookSeriesCompatibleWithStage(series: string, stage: string): boolean {
+  const s = series.toLowerCase();
+  if (stage === "high") {
+    if (/super\s*goal|we\s*can|top\s*goal|لغتي\s*الجميلة|لغتي\s*الخالدة/.test(s)) return false;
+    return true;
+  }
+  if (stage === "middle") {
+    if (/mega\s*goal|we\s*can|top\s*goal|لغتي\s*الجميلة|الكفايات\s*اللغوية/.test(s)) return false;
+    return true;
+  }
+  if (stage === "elementary") {
+    if (/mega\s*goal|super\s*goal|لغتي\s*الخالدة|الكفايات\s*اللغوية/.test(s)) return false;
+    return true;
+  }
+  return true;
+}
+
+function stripConflictingSeriesMentions(text: string, stage: string): string {
+  if (!text) return text;
+  let cleaned = text;
+  if (stage === "high") {
+    cleaned = cleaned.replace(/super\s*goal\s*\d*|we\s*can\s*\d*|top\s*goal\s*\d*/gi, "").replace(/\s{2,}/g, " ").trim();
+  } else if (stage === "middle") {
+    cleaned = cleaned.replace(/mega\s*goal\s*\d*|we\s*can\s*\d*|top\s*goal\s*\d*/gi, "").replace(/\s{2,}/g, " ").trim();
+  } else if (stage === "elementary") {
+    cleaned = cleaned.replace(/mega\s*goal\s*\d*|super\s*goal\s*\d*/gi, "").replace(/\s{2,}/g, " ").trim();
+  }
+  return cleaned;
+}
+
+function extractConfidenceNumber(raw?: string | number): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(0, Math.min(100, Math.round(raw)));
+  }
+  if (typeof raw === "string") {
+    const match = raw.match(/(\d{1,3})/);
+    if (match) {
+      const val = parseInt(match[1], 10);
+      if (Number.isFinite(val)) return Math.max(0, Math.min(100, val));
+    }
+  }
+  return 65;
+}
+
+function deriveActualLessonTitle(parsed: {
+  detectedTitle?: string;
+  unitTitle?: string;
+  unitNumber?: string;
+  extractedQuestion?: string;
+}): string {
+  const rawTitle = String(parsed.detectedTitle || "").trim();
+  if (rawTitle && !isPlaceholderLessonTitle(rawTitle)) {
+    return rawTitle;
+  }
+  const unitTitle = String(parsed.unitTitle || "").trim();
+  if (unitTitle && !isPlaceholderLessonTitle(unitTitle)) {
+    return unitTitle;
+  }
+  const unitNum = String(parsed.unitNumber || "").trim();
+  if (unitNum) {
+    return `الوحدة ${unitNum}`;
+  }
+  const question = String(parsed.extractedQuestion || "").trim();
+  if (question) {
+    const firstLine = question.split(/[\n.!؟?]/)[0].trim();
+    if (firstLine.length >= 4 && !isPlaceholderLessonTitle(firstLine)) {
+      return firstLine.slice(0, 70);
+    }
+  }
+  return "";
+}
+
+// 4. Dedicated Image Analysis & OCR - Strict Source-of-Truth & Unit/Book Recognition
+export async function analyzeImage(params: {
+  image: string;
+  selectedStage?: string;
+  selectedGrade?: string;
+  selectedSubject?: string;
+  selectedTerm?: string;
+  selectedDivision?: string;
+  manualHints?: any;
+}) {
+  const {
+    image,
+    selectedStage = "middle",
+    selectedGrade = "الصف الثاني متوسط",
+    selectedSubject = "الرياضيات",
+    selectedTerm = "الفصل الدراسي الثاني",
+    selectedDivision = "عام",
+  } = params;
+
   if (!image) {
     return {
       success: false as const,
@@ -863,6 +1014,25 @@ export async function analyzeImage(params: { image: string; manualHints?: any })
 
   try {
     const ai = getGeminiClient();
+
+    const normalizedStage =
+      selectedStage === "elementary" || selectedStage === "middle" || selectedStage === "high"
+        ? selectedStage
+        : "middle";
+    const stageArabicName =
+      normalizedStage === "elementary"
+        ? "المرحلة الابتدائية"
+        : normalizedStage === "middle"
+        ? "المرحلة المتوسطة"
+        : "المرحلة الثانوية";
+    const subjectDisplayName = resolveSubjectDisplayName(selectedSubject);
+
+    const allowedSeriesRule =
+      normalizedStage === "high"
+        ? "المرحلة الثانوية: السلسلة المتوافقة للغة الإنجليزية هي Mega Goal فقط (ممنوع تماماً ذكر Super Goal أو We Can أو Top Goal)، وللعربية الكفايات اللغوية."
+        : normalizedStage === "middle"
+        ? "المرحلة المتوسطة: السلسلة المتوافقة للغة الإنجليزية هي Super Goal فقط (ممنوع تماماً ذكر Mega Goal أو We Can أو Top Goal)، وللعربية لغتي الخالدة."
+        : "المرحلة الابتدائية: السلسلة المتوافقة للغة الإنجليزية هي We Can أو Top Goal فقط (ممنوع تماماً ذكر Mega Goal أو Super Goal)، وللعربية لغتي الجميلة.";
 
     let mimeType = "image/jpeg";
     let base64Data = image;
@@ -875,60 +1045,38 @@ export async function analyzeImage(params: { image: string; manualHints?: any })
     }
 
     const ocrPrompt = `
-أنت خبير تحليل وتصنيف صفحات المنهج السعودي لوزارة التعليم، مع توجيه الطالب إلى رابط المصدر الرسمي للصف/الكتاب في منصة كتبي التعليمية (https://www.kottby.net) وذكر منصة مكتبتي كمرجع ثانٍ بالاسم فقط (دون اختراع أي رابط).
-مهمتك: التعرف التلقائي الدقيق على صورة الصفحة المرفوعة. لا تخمّن أي رقم صفحة أبداً — اترك pageNumber فارغاً "" ما لم يكن الرقم ظاهراً بوضوح في الصورة نفسها.
+أنت خبير تحليل وقراءة صفحات المنهج السعودي لوزارة التعليم بدقة وأمانة علمية تامة.
 
-1. تحديد المرحلة الدراسية بدقة تامة:
-   - 'elementary': المرحلة الابتدائية (الصفوف 1 إلى 6)
-   - 'middle': المرحلة المتوسطة (الأول إلى الثالث متوسط)
-   - 'high': المرحلة الثانوية (مسارات أو مشترك)
+⛔ القواعد الإلزامية القطعية (لا تخالف أياً منها):
+1. المصدر الأساسي للحقيقة هو اختيار الطالب المسبق في التطبيق — ممنوع تجاوزه أو استبداله بتخمين متعارض:
+   - المرحلة المختارة: ${stageArabicName} (${normalizedStage})
+   - الصف المختار: ${selectedGrade}
+   - المادة المختارة: ${subjectDisplayName}
+   - الفصل الدراسي المختار: ${selectedTerm}
+   - المسار/الفرع: ${selectedDivision}
+   يجب إرجاع هذه القيم نفسها تماماً في stageIdentified و gradeIdentified و subjectIdentified و termIdentified.
 
-2. تحديد الصف الدراسي بدقة قطعية بدون أي خطأ أو خلط:
-   - "الصف الأول الابتدائي"
-   - "الصف الثاني الابتدائي"
-   - "الصف الثالث الابتدائي"
-   - "الصف الرابع الابتدائي"
-   - "الصف الخامس الابتدائي"
-   - "الصف السادس الابتدائي"
-   - "الصف الأول متوسط"
-   - "الصف الثاني متوسط"
-   - "الصف الثالث متوسط"
-   - "الصف الأول ثانوي (مسارات)"
-   - "الصف الثاني ثانوي"
-   - "الصف الثالث ثانوي"
+2. قراءة رقم الوحدة ورقم الصفحة من الصورة المطبوعة:
+   - افحص أعلى الصفحة بدقة لقراءة رقم الوحدة المطبوع (مثل: Unit 1، Unit 2، الوحدة الأولى، الفصل الثالث، إلخ) واكتبه في unitNumber وعنوان الوحدة إن ظهر في unitTitle.
+   - افحص زوايا الصفحة (الأعلى أو الأسفل) لقراءة رقم الصفحة المطبوع واكتبه في pageNumber. إذا لم يكن ظاهراً بوضوح فاتركه فارغاً "".
+   - استخدم رقم الوحدة المطبوع ورقم الصفحة لتحديد الوحدة الصحيحة.
+   - ضع isUnitPrintedClearly = true فقط إذا كان رقم الوحدة مطبوعاً وواضحاً فعلاً في الصورة، وإلا false.
 
-⛔ قواعد التفريق الحاسم بين الصفوف المتتالية (ممنوع منعاً باتاً الخلط بين الصف الخامس والسادس أو غيرهما):
-- الصف الخامس الابتدائي ≠ الصف السادس الابتدائي! لكل صف محتواه المستقل في منصة كتبي kottby.net.
-- قواعد مادة اللغة الإنجليزية:
-  * كتب We Can 3 (أو We Can 5): خاص بالصف الخامس الابتدائي حصراً.
-  * كتب We Can 4 أو Top Goal 1 / Top Goal 2: خاص بالصف السادس الابتدائي حصراً.
-  * كتب Super Goal 1: خاص بالصف الأول متوسط حصراً.
-  * كتب Super Goal 2: خاص بالصف الثاني متوسط حصراً.
-  * كتب Super Goal 3: خاص بالصف الثالث متوسط حصراً.
-  * كتب Mega Goal: المرحلة الثانوية (مسارات).
-- قواعد مادة الرياضيات:
-  * الصف الخامس: القيمة المنزلية، الجمع والطرح، الضرب والقسمة، الكسور الاعتيادية، القواسم والمضاعفات، جمع الكسور وطرحها، المحيط والمساحة للمجسمات البسيطة.
-  * الصف السادس: الأنماط العددية والدوال، العمليات على الكسور العشرية، ضرب وقسمة الكسور الاعتيادية، النسبة والتناسب، النسبة المئوية والاحتمالات، الزوايا والمضلعات، القياس الإحصائي (المتوسط الحسابي، الوسيط، المنوال).
-- قواعد مادة العلوم:
-  * الصف الخامس: ممالك المخلوقات والآباء والأبناء، العلاقات في الأنظمة البيئية والتغيرات، معالم الأرض والطقس، الفضاء، المركبات والتغيرات الكيميائية، الصوت والضوء.
-  * الصف السادس: نظرية الخلية، الوراثة والصفات ومربعات بانيت، أجهزة جسم الحيوان والإنسان (الهضم، التنفس، الدوران)، السلاسل والشبكات والمحافظة على الموارد، نظام الأرض والشمس والقمر والكسوف والخسوف، الكهرباء والمغناطيسية والآلات البسيطة.
-- قواعد مادة لغتي:
-  * الصف الخامس (لغتي الجميلة): أخلاق وفضائل، البيئة والصحة، أجسامنا وصحتها، مخترعون ومكتشفون. الفاعل والمفعول به، المبتدأ والخبر بعلامات فرعية، الهمزة المتوسطة.
-  * الصف السادس (لغتي الجميلة): قدوات ومثل عليا، الصيد والمحميات، الوعي الصحي والقرائي. الأفعال الخمسة، الأسماء الخمسة، كان وأخواتها، إن وأخواتها، جزم ونصب الفعل المضارع، اسم الفاعل واسم المفعول.
-  * المرحلة المتوسطة: لغتي الخالدة (قيم، أعلام، وطن، تقنيات، نوادر، ثقافة).
+3. تحديد سلسلة الكتاب من الصفحة المطبوعة فقط دون تعارض مع المرحلة:
+   - ${allowedSeriesRule}
+   - اكتب اسم السلسلة في bookSeries فقط إذا كان مطبوعاً أو واضحاً من الصفحة ومتوافقاً مع المرحلة المختارة (${stageArabicName}). إن لم يكن مطبوعاً أو كان متعارضاً مع المرحلة، اترك bookSeries فارغاً "".
+   - ضع isBookSeriesPrintedClearly = true فقط إذا كان اسم الكتاب/السلسلة مطبوعاً بوضوح على الصفحة ومتوافقاً مع المرحلة، وإلا false.
 
-3. تحديد المادة الدراسية الرسمية بدقة:
-   (الرياضيات، العلوم، اللغة الإنجليزية، لغتي الجميلة، لغتي الخالدة، الكفايات اللغوية، الدراسات الاجتماعية، الدراسات الإسلامية، المهارات الرقمية، التفكير الناقد، الكيمياء، الفيزياء، الأحياء، علم البيئة، علوم الأرض والفضاء).
+4. صدق نسبة الثقة:
+   - ممنوع منعاً باتاً إرجاع confidence أعلى من 90% إلا إذا كان كلٌ من رقم الوحدة (isUnitPrintedClearly) واسم الكتاب (isBookSeriesPrintedClearly) مطبوعين بوضوح على الصفحة.
+   - إن لم يكونا مطبوعين بوضوح معاً، اجعل confidence بين 60% و 85% فقط، واشرح بوضوح ما الذي تم اكتشافه وما الذي يحتاج تأكيد الطالب.
 
-4. تحديد الفصل الدراسي:
-   "الفصل الدراسي الأول" أو "الفصل الدراسي الثاني" أو "الفصل الدراسي الثالث".
+5. عنوان الدرس الفعلي (detectedTitle):
+   - اقرأ العنوان الفعلي للدرس أو القسم أو القاعدة النحوية أو عنوان التمرين الظاهر في الصفحة (مثلاً: Grammar: Past Simple، Listen and Discuss، الضرب في عدد من رقمين، الفعل المضارع...).
+   - ممنوع منعاً باتاً كتابة نص نائب أو عام مثل «عنوان الدرس» أو «اسم الدرس» أو «الدرس المصور» أو «Lesson Title».
 
-5. صياغة نص التأكيد للمستخدم (confirmationMessage) بالضبط بصيغة:
-   "تم تحديد [الصف] — [المادة] — [الفصل]"
-   مثال: "تم تحديد الصف الخامس الابتدائي — اللغة الإنجليزية — الفصل الدراسي الأول"
-
-6. توضيح التوافق المنهجي (kottbyMatchingEvidence):
-   جملة صادقة توضّح أن التحليل تم بالذكاء الاصطناعي بناءً على ما يظهر في الصورة وهو متوافق مع المنهج السعودي، مع الإشارة إلى منصة كتبي (www.kottby.net) كرابط المصدر الرسمي للصف/الكتاب وإلى منصة مكتبتي كمرجع ثانٍ بالاسم فقط (دون ادعاء جلب النص حرفياً).
+6. تنويه المصدر (kottbyMatchingEvidence):
+   - جملة صادقة توضّح ما تم اكتشافه فعلياً من الصفحة (رقم الوحدة/الصفحة/السلسلة إن ظهرت)، وأن هذا تحليل ذكاء اصطناعي متوافق مع المنهج السعودي لـ ${selectedGrade} — ${subjectDisplayName}، مع الإشارة إلى منصة كتبي (www.kottby.net) كرابط المصدر الرسمي للصف/الكتاب ومنصة مكتبتي كمرجع ثانٍ بالاسم فقط (دون ادعاء جلب النص حرفياً ودون ذكر أي سلسلة كتاب تتعارض مع المرحلة).
 `;
 
     const contents = [
@@ -949,17 +1097,22 @@ export async function analyzeImage(params: { image: string; manualHints?: any })
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            stageIdentified: { type: Type.STRING, description: "elementary | middle | high" },
-            gradeIdentified: { type: Type.STRING, description: "اسم الصف بالعربية بدقة تامة" },
+            stageIdentified: { type: Type.STRING, description: "يجب أن يطابق مرحلة الطالب المختارة" },
+            gradeIdentified: { type: Type.STRING, description: "يجب أن يطابق صف الطالب المختار" },
             divisionIdentified: { type: Type.STRING, description: "علمي | أدبي | عام | مسارات" },
-            subjectIdentified: { type: Type.STRING, description: "اسم المادة بالعربية" },
-            termIdentified: { type: Type.STRING, description: "الفصل الدراسي الأول | الفصل الدراسي الثاني | الفصل الدراسي الثالث" },
-            detectedTitle: { type: Type.STRING, description: "عنوان الدرس" },
-            pageNumber: { type: Type.STRING, description: "رقم الصفحة فقط إن كان ظاهراً بوضوح في الصورة، وإلا اتركه فارغاً" },
-            extractedQuestion: { type: Type.STRING, description: "نص السؤال أو المسألة المستخرجة" },
-            confidence: { type: Type.STRING, description: "نسبة الثقة التقديرية مثل 92%" },
-            confirmationMessage: { type: Type.STRING, description: "صيغة: تم تحديد [الصف] — [المادة] — [الفصل]" },
-            kottbyMatchingEvidence: { type: Type.STRING, description: "توضيح أن هذا تحليل ذكاء اصطناعي متوافق مع المنهج السعودي مع الإشارة إلى كتبي ومنصة مكتبتي" },
+            subjectIdentified: { type: Type.STRING, description: "يجب أن يطابق مادة الطالب المختارة" },
+            termIdentified: { type: Type.STRING, description: "يجب أن يطابق فصل الطالب المختار" },
+            unitNumber: { type: Type.STRING, description: "رقم الوحدة المطبوع أعلى الصفحة فقط إن كان ظاهراً (مثل: 1 أو 2 أو الأولى)، وإلا فارغ" },
+            unitTitle: { type: Type.STRING, description: "عنوان الوحدة المطبوع إن ظهر بوضوح، وإلا فارغ" },
+            bookSeries: { type: Type.STRING, description: "اسم سلسلة الكتاب المطبوع والمتوافق مع المرحلة المختارة فقط، وإلا فارغ" },
+            isUnitPrintedClearly: { type: Type.BOOLEAN, description: "true فقط إذا كان رقم الوحدة مطبوعاً وواضحاً على الصفحة" },
+            isBookSeriesPrintedClearly: { type: Type.BOOLEAN, description: "true فقط إذا كان اسم الكتاب أو السلسلة مطبوعاً وواضحاً على الصفحة" },
+            detectedTitle: { type: Type.STRING, description: "عنوان الدرس أو القسم أو التمرين الفعلي المكتشف من الصفحة — يمنع منعاً باتاً كتابة نص نائب مثل عنوان الدرس" },
+            pageNumber: { type: Type.STRING, description: "رقم الصفحة فقط إن كان مطبوعاً بوضوح في الصورة، وإلا اتركه فارغاً" },
+            extractedQuestion: { type: Type.STRING, description: "نص السؤال أو المسألة أو المحتوى المستخرج" },
+            confidence: { type: Type.STRING, description: "نسبة الثقة المئوية، لا تتجاوز 90% إلا إذا كان رقم الوحدة واسم الكتاب مطبوعين بوضوح" },
+            confirmationMessage: { type: Type.STRING, description: "رسالة واضحة تعرض الصف والمادة والفصل وما تم اكتشافه وتطلب التأكيد عند عدم اليقين" },
+            kottbyMatchingEvidence: { type: Type.STRING, description: "توضيح صادق لما تم اكتشافه بالذكاء الاصطناعي في توافق مع المنهج السعودي مع الإشارة إلى كتبي ومنصة مكتبتي دون ذكر سلسلة متعارضة" },
           },
           required: [
             "stageIdentified",
@@ -968,24 +1121,103 @@ export async function analyzeImage(params: { image: string; manualHints?: any })
             "termIdentified",
             "detectedTitle",
             "extractedQuestion",
-            "confirmationMessage",
+            "isUnitPrintedClearly",
+            "isBookSeriesPrintedClearly",
           ],
         },
       },
     });
 
     const parsed = cleanAndParseJSON(response.text || "{}");
-    parsed.suggestedKtbbyUrl = resolveOfficialKottbyUrl(
-      parsed.gradeIdentified,
-      parsed.detectedTitle,
-      parsed.extractedQuestion
-    );
 
-    if (!parsed.confirmationMessage) {
-      parsed.confirmationMessage = `تم تحديد ${parsed.gradeIdentified || "الصف الدراسي"} — ${parsed.subjectIdentified || "المادة"} — ${parsed.termIdentified || "الفصل الدراسي"}`;
+    // Rule (1): Student's pre-selected stage, grade, subject, term are PRIMARY source of truth — NEVER override!
+    const finalStage = normalizedStage;
+    const finalGrade = selectedGrade;
+    const finalSubject = subjectDisplayName;
+    const finalTerm = selectedTerm;
+    const finalDivision = selectedDivision || parsed.divisionIdentified || "عام";
+
+    // Rule (2): Keep printed unit number, unit title, and page number only if genuinely detected
+    const unitNumber = String(parsed.unitNumber || "").trim();
+    const unitTitle = String(parsed.unitTitle || "").trim();
+    const pageNumber = String(parsed.pageNumber || "").trim();
+
+    // Rule (3): Keep book series ONLY if compatible with student's selected stage
+    const rawBookSeries = String(parsed.bookSeries || "").trim();
+    const isCompatibleSeries = rawBookSeries ? isBookSeriesCompatibleWithStage(rawBookSeries, finalStage) : false;
+    const validBookSeries = isCompatibleSeries ? rawBookSeries : "";
+
+    // Rule (4): Strict confidence cap — NEVER > 90% unless BOTH unit number AND book name are clearly printed
+    const isUnitPrintedClearly = Boolean(parsed.isUnitPrintedClearly && unitNumber);
+    const isBookSeriesPrintedClearly = Boolean(parsed.isBookSeriesPrintedClearly && validBookSeries);
+    const bothPrintedClearly = isUnitPrintedClearly && isBookSeriesPrintedClearly;
+
+    const rawConfidence = extractConfidenceNumber(parsed.confidence);
+    let confidencePercent: number;
+    if (bothPrintedClearly) {
+      confidencePercent = Math.min(rawConfidence, 95);
+    } else if (isUnitPrintedClearly || isBookSeriesPrintedClearly) {
+      confidencePercent = Math.min(rawConfidence, 85);
+    } else {
+      confidencePercent = Math.min(rawConfidence, 75);
     }
 
-    return { success: true as const, data: parsed };
+    // Rule (5): Never return placeholder text like «عنوان الدرس»
+    const actualTitle = deriveActualLessonTitle({
+      detectedTitle: parsed.detectedTitle,
+      unitTitle,
+      unitNumber,
+      extractedQuestion: parsed.extractedQuestion,
+    });
+
+    const needsConfirmation = !bothPrintedClearly || confidencePercent < 85 || !actualTitle;
+
+    const sanitizedEvidence = stripConflictingSeriesMentions(
+      String(parsed.kottbyMatchingEvidence || "").trim(),
+      finalStage
+    );
+
+    const detectedParts: string[] = [];
+    if (validBookSeries) detectedParts.push(validBookSeries);
+    if (unitNumber) detectedParts.push(`الوحدة ${unitNumber}${unitTitle ? `: ${unitTitle}` : ""}`);
+    if (pageNumber) detectedParts.push(`صفحة ${pageNumber}`);
+
+    const confirmationMessage = needsConfirmation
+      ? `تعرّف مبدئي على ${finalGrade} — ${finalSubject} — ${finalTerm}${
+          detectedParts.length ? ` (${detectedParts.join(" • ")})` : ""
+        } — يُرجى التأكيد`
+      : `تم تحديد ${finalGrade} — ${finalSubject} — ${finalTerm}${
+          detectedParts.length ? ` (${detectedParts.join(" • ")})` : ""
+        }`;
+
+    const finalEvidence =
+      sanitizedEvidence ||
+      `تحليل ذكاء اصطناعي متوافق مع المنهج السعودي لـ ${finalGrade} — ${finalSubject}. رابط المصدر الرسمي للصف/الكتاب: منصة كتبي (www.kottby.net) • ومصدر ثانٍ: منصة مكتبتي.`;
+
+    return {
+      success: true as const,
+      data: {
+        stageIdentified: finalStage,
+        gradeIdentified: finalGrade,
+        divisionIdentified: finalDivision,
+        subjectIdentified: finalSubject,
+        termIdentified: finalTerm,
+        unitNumber,
+        unitTitle,
+        bookSeries: validBookSeries,
+        isUnitPrintedClearly,
+        isBookSeriesPrintedClearly,
+        detectedTitle: actualTitle,
+        pageNumber,
+        extractedQuestion: String(parsed.extractedQuestion || "").trim(),
+        confidence: `${confidencePercent}%`,
+        confidencePercent,
+        needsConfirmation,
+        confirmationMessage,
+        kottbyMatchingEvidence: finalEvidence,
+        suggestedKtbbyUrl: resolveOfficialKottbyUrl(finalGrade, actualTitle, parsed.extractedQuestion),
+      },
+    };
   } catch (err: any) {
     console.error("Error in analyzeImage:", err);
     const is503 = isServiceBusyError(err);

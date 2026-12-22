@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Sparkles, User, BookOpen, RotateCcw, Volume2, VolumeX, Headphones, Heart } from 'lucide-react';
+import { Bookmark, Sparkles, User, BookOpen, RotateCcw, Volume2, VolumeX, Headphones, Heart, Share2, Check } from 'lucide-react';
 import { GenderKey, StageKey } from '../types';
-import { STAGES_CONFIG } from '../data/curriculumData';
+import { STAGES_CONFIG, GRADES_LIST, SUBJECTS_LIST } from '../data/curriculumData';
 import { ProfessorSpeaker, SpeechState } from '../utils/speech';
 
 interface HeaderProps {
   stage: StageKey;
   grade: string;
+  subject?: string;
   gender: GenderKey;
   onGenderToggle: () => void;
   onOpenHistory: () => void;
@@ -18,6 +19,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   stage,
   grade,
+  subject,
   gender,
   onGenderToggle,
   onOpenHistory,
@@ -44,6 +46,67 @@ export const Header: React.FC<HeaderProps> = ({
     return unsub;
   }, []);
 
+  const [shareCopied, setShareCopied] = useState(false);
+
+  const APP_SHARE_URL = 'https://prof.alzubyani.com';
+
+  const copyShareUrlFallback = async (): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(APP_SHARE_URL);
+        return true;
+      }
+    } catch {
+      // Fallback to execCommand below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = APP_SHARE_URL;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const showCopiedConfirmation = () => {
+    setShareCopied(true);
+    window.setTimeout(() => {
+      setShareCopied(false);
+    }, 3000);
+  };
+
+  const handleShareApp = async () => {
+    const shareData = {
+      title: 'البروفيسور المُعلّم',
+      text: 'تطبيق البروفيسور المُعلّم — شرح دروس المنهج السعودي بالذكاء الاصطناعي',
+      url: 'https://prof.alzubyani.com',
+    };
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return;
+        }
+        // Fallback to clipboard copy if share fails for non-cancellation reasons
+      }
+    }
+
+    const copied = await copyShareUrlFallback();
+    if (copied) {
+      showCopiedConfirmation();
+    }
+  };
+
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#BAE6FD] shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
@@ -61,19 +124,33 @@ export const Header: React.FC<HeaderProps> = ({
                 🇸🇦 المنهج السعودي
               </span>
             </div>
-            <p className="text-xs text-[#5B728A] hidden md:block">
-              شرح ذكاء اصطناعي متوافق مع المنهج السعودي • كتبي ومنصة مكتبتي
-            </p>
           </div>
         </div>
 
-        {/* Middle: Active Stage & Grade Pill */}
-        <div className="hidden lg:flex items-center gap-2 bg-[#F0F9FF] px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#0369A1] border border-[#BAE6FD]">
-          <span className="w-2 h-2 rounded-full bg-[#FACC15] animate-pulse"></span>
-          <span>{STAGES_CONFIG[stage]?.name}</span>
-          <span className="text-[#7DD3FC]">|</span>
-          <span className="text-[#0F2A43] font-bold">{grade}</span>
-        </div>
+        {/* Middle: Single consistent breadcrumb (Stage | Grade | Subject) */}
+        {(() => {
+          const matchedGrade = GRADES_LIST.find((g) => g.name === grade);
+          const consistentStage: StageKey = matchedGrade ? matchedGrade.stage : stage;
+          const stageLabel = STAGES_CONFIG[consistentStage]?.name || consistentStage;
+          const matchedSubject = subject
+            ? SUBJECTS_LIST.find((s) => s.id === subject || s.name === subject)
+            : undefined;
+          const subjectLabel = matchedSubject ? matchedSubject.name : subject;
+          return (
+            <div className="hidden lg:flex items-center gap-2 bg-[#F0F9FF] px-3.5 py-1.5 rounded-xl text-xs font-semibold text-[#0369A1] border border-[#BAE6FD]">
+              <span className="w-2 h-2 rounded-full bg-[#FACC15] animate-pulse"></span>
+              <span>{stageLabel}</span>
+              <span className="text-[#7DD3FC]">|</span>
+              <span className="text-[#0F2A43] font-bold">{grade}</span>
+              {subjectLabel && (
+                <>
+                  <span className="text-[#7DD3FC]">|</span>
+                  <span className="text-[#6D28D9] font-bold">{subjectLabel}</span>
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Right Actions: Audio Indicator, Gender toggle, Saved, Reset */}
         <div className="flex items-center gap-2 sm:gap-3">
@@ -133,6 +210,22 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* Share App Button */}
+          <button
+            id="btn_share_app_header"
+            type="button"
+            onClick={handleShareApp}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border shadow-2xs hover:bg-[#F5F3FF] active:scale-95 bg-white border-[#DDD6FE] text-[#6D28D9] cursor-pointer whitespace-nowrap"
+            title="مشاركة التطبيق"
+          >
+            {shareCopied ? (
+              <Check className="w-3.5 h-3.5 text-[#059669]" />
+            ) : (
+              <Share2 className="w-3.5 h-3.5 text-[#8B5CF6]" />
+            )}
+            <span>مشاركة التطبيق</span>
+          </button>
+
           {/* New Question Button */}
           <button
             id="btn_new_question_top"
@@ -144,6 +237,18 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Share confirmation toast */}
+      {shareCopied && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#059669] text-white text-xs sm:text-sm font-bold shadow-lg border border-[#A7F3D0] animate-in fade-in"
+        >
+          <Check className="w-4 h-4 shrink-0" />
+          <span>تم نسخ رابط التطبيق</span>
+        </div>
+      )}
     </header>
   );
 };

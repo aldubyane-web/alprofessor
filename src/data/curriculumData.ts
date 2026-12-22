@@ -253,6 +253,10 @@ export const KOTTBY_CORE_LESSONS: Record<string, Record<string, KottbyDirectLess
       { id: 'elem_s_1', title: 'المخلوقات الحية وحاجاتها والنظام البيئي', chapter: 'الوحدة الأولى: المخلوقات الحية', summary: 'كتاب العلوم — حاجات الكائنات الحية والسلاسل والشبكات الغذائية', defaultQuestion: 'اشرح درس المخلوقات الحية والسلاسل الغذائية وبيّن دور كل كائن حي في التوازن البيئي.' },
       { id: 'elem_s_2', title: 'المادة وتغيراتها الفيزيائية والكيميائية', chapter: 'الوحدة الثالثة: المادة والطاقة', summary: 'كتاب العلوم — حالات المادة والفرق بين التغير الفيزيائي والكيميائي', defaultQuestion: 'اشرح الفرق بين التغير الفيزيائي والتغير الكيميائي مع أمثلة الكتاب المدرسي وتجارب الاستكشاف.' },
     ],
+    english: [
+      { id: 'elem_e_1', title: 'Greetings & Introductions', chapter: 'Unit 1', summary: 'We Can / Top Goal — Basic greetings', defaultQuestion: 'اشرح درس Greetings & Introductions مع أمثلة محادثة مبسطة.' },
+      { id: 'elem_e_2', title: 'Pronouns & Verb to be (am / is / are)', chapter: 'Grammar', summary: 'We Can / Top Goal — Basic grammar', defaultQuestion: 'اشرح قاعدة am / is / are مع الضمائر وأمثلة محلولة.' },
+    ],
   },
   middle: {
     math: [
@@ -269,6 +273,10 @@ export const KOTTBY_CORE_LESSONS: Record<string, Record<string, KottbyDirectLess
     arabic: [
       { id: 'mid_a_1', title: 'المستثنى بـ (إلا، غير، سوى) وأحكام إعرابه', chapter: 'الوحدة النحوية: أساليب الاستثناء', summary: 'كتاب لغتي الخالدة — أركان الاستثناء وأحكام المستثنى التام والمفرغ', defaultQuestion: 'اشرح أسلوب الاستثناء وأحكام إعراب المستثنى بـ (إلا، غير، سوى) بالتفصيل مع شواهد الكتاب.' },
       { id: 'mid_a_2', title: 'اسم الفاعل واسم المفعول وصياغتهما وعملهما', chapter: 'الوحدة الصرفية: المشتقات', summary: 'كتاب لغتي الخالدة — صياغة المشتقات من الفعل الثلاثي وغير الثلاثي', defaultQuestion: 'اشرح صياغة اسم الفاعل واسم المفعول من الفعل الثلاثي وفوق الثلاثي مع أمثلة وتطبيقات الكتاب.' },
+    ],
+    english: [
+      { id: 'mid_e_1', title: 'Simple Present vs Present Progressive', chapter: 'Super Goal — Grammar', summary: 'Super Goal — Present tenses', defaultQuestion: 'اشرح الفرق بين Simple Present و Present Progressive مع أمثلة محلولة.' },
+      { id: 'mid_e_2', title: 'Simple Past (Regular & Irregular Verbs)', chapter: 'Super Goal — Grammar', summary: 'Super Goal — Past tense', defaultQuestion: 'اشرح قاعدة Simple Past للأفعال المنتظمة وغير المنتظمة مع أمثلة محلولة.' },
     ],
   },
   high: {
@@ -291,6 +299,10 @@ export const KOTTBY_CORE_LESSONS: Record<string, Record<string, KottbyDirectLess
       { id: 'high_b_1', title: 'تركيب الخلية والتنفس الخلوي ودورة كريبس', chapter: 'الفصل الثاني: الطاقة الخلوية', summary: 'كتاب الأحياء 1 — التحلل السكري ودورة كريبس وسلسلة نقل الإلكترون', defaultQuestion: 'اشرح مراحل التنفس الخلوي في الخلية الحية وإنتاج جزيئات ATP بالتفصيل.' },
       { id: 'high_b_2', title: 'الوراثة الجزيئية وتضاعف الحمض النووي DNA وتخليق البروتين', chapter: 'الفصل الثامن: الوراثة المعقدة والـ DNA', summary: 'كتاب الأحياء 2 — تضاعف DNA وبناء RNA وتخليق البروتينات في الخلية', defaultQuestion: 'اشرح خطوات تضاعف الـ DNA وترجمة الشفرة الوراثية لبناء البروتين في الخلية.' },
     ],
+    english: [
+      { id: 'high_e_1', title: 'Present Perfect vs Simple Past', chapter: 'Mega Goal — Grammar', summary: 'Mega Goal — Perfect & past tenses', defaultQuestion: 'اشرح الفرق بين Present Perfect و Simple Past مع استخدام since و for وأمثلة محلولة.' },
+      { id: 'high_e_2', title: 'Passive Voice & Conditionals', chapter: 'Mega Goal — Grammar', summary: 'Mega Goal — Grammar structures', defaultQuestion: 'اشرح قاعدة Passive Voice (المبني للمجهول) مع أمثلة محلولة.' },
+    ],
   },
 };
 
@@ -298,10 +310,6 @@ export function getKottbyLessonsForSelection(stage: StageKey, subjectId: string)
   const stageLessons = KOTTBY_CORE_LESSONS[stage];
   if (stageLessons && stageLessons[subjectId]) {
     return stageLessons[subjectId];
-  }
-  // Fallback to math or empty
-  if (stageLessons && stageLessons['math']) {
-    return stageLessons['math'];
   }
   return [];
 }

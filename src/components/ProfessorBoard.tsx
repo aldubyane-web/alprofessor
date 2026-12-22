@@ -52,6 +52,9 @@ interface ProfessorBoardProps {
   isLoadingChat: boolean;
   gender: GenderKey;
   onUpdateExplanation?: (updated: ProfessorExplanation) => void;
+  explanationMode?: string;
+  onChangeExplanationMode?: (mode: string) => void;
+  isLoadingRegenerate?: boolean;
 }
 
 export const ProfessorBoard: React.FC<ProfessorBoardProps> = ({
@@ -69,10 +72,14 @@ export const ProfessorBoard: React.FC<ProfessorBoardProps> = ({
   isLoadingChat,
   gender,
   onUpdateExplanation,
+  explanationMode = 'comprehensive',
+  onChangeExplanationMode,
+  isLoadingRegenerate = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'solution' | 'deep_understanding' | 'quiz' | 'flashcards' | 'chat'>('solution');
   const [selectedLang, setSelectedLang] = useState<'ar' | 'en'>('ar');
   const [isTranslating, setIsTranslating] = useState<boolean>(false);
+  const [isStyleSectionOpen, setIsStyleSectionOpen] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [showReadAlongScript, setShowReadAlongScript] = useState<boolean>(true);
   const [speechState, setSpeechState] = useState<SpeechState>({
@@ -407,99 +414,64 @@ ${explanation.professorTip}`;
         </div>
       </div>
 
-      {/* HONEST AI EXPLANATION & OFFICIAL SOURCE REFERENCE CARD */}
-      <div className="p-4 sm:p-5 bg-gradient-to-br from-[#E0F2FE]/70 via-[#F0F9FF] to-[#F5F3FF]/80 border-b border-[#BAE6FD]">
-        <div className="rounded-2xl bg-white border border-[#BAE6FD] p-4 sm:p-5 shadow-xs space-y-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[#E0F2FE]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#10B981] to-[#0EA5E9] text-white flex items-center justify-center shadow-xs shrink-0">
-                <BookOpen className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-xs sm:text-sm font-bold text-[#0F2A43] font-['Readex_Pro',sans-serif] flex items-center gap-1.5">
-                    <span>{isEnglish ? 'Official Sources & AI Explanation Notice' : 'مصادر المنهج الرسمية وتنويه الشرح'}</span>
-                  </h3>
-                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-[#10B981]" />
-                    <span>{isEnglish ? 'AI explanation aligned with Saudi curriculum' : 'شرح ذكاء اصطناعي متوافق مع المنهج السعودي'}</span>
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#5B728A] mt-0.5">
-                  {isEnglish
-                    ? 'Official grade/book source link: Kottby (www.kottby.net) • Secondary reference: Maktabati platform'
-                    : 'رابط المصدر الرسمي للصف/الكتاب: منصة كتبي (www.kottby.net) • ومصدر ثانٍ بالاسم: منصة مكتبتي'}
-                </p>
-              </div>
-            </div>
-
-            {/* Direct Link to kottby.net */}
-            {explanation.ktbbyReference?.sourceUrl && (
-              <a
-                href={explanation.ktbbyReference.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-gradient-to-l from-[#0EA5E9] to-[#0284C7] hover:from-[#0284C7] hover:to-[#7C3AED] text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer self-start sm:self-auto shrink-0"
-              >
-                <span>{isEnglish ? 'Open Official Source on kottby.net' : 'فتح المصدر الرسمي في كتبي'}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-
-          {/* Curriculum metadata badges grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 text-xs">
-            <div className="bg-[#F0F9FF] p-2.5 rounded-xl border border-[#BAE6FD] space-y-1">
-              <span className="text-[10px] font-bold text-[#0284C7] block">
-                {isEnglish ? 'Subject / Book:' : 'المقرر / الكتاب:'}
+      {/* COLLAPSIBLE EXPLANATION STYLE SECTION (moved from home screen) */}
+      {onChangeExplanationMode && (
+        <div className="px-4 sm:px-5 py-2.5 bg-[#F0F9FF]/70 border-b border-[#BAE6FD] print:hidden">
+          <button
+            type="button"
+            id="btn_toggle_style_section"
+            onClick={() => setIsStyleSectionOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-xs font-bold text-[#0F2A43] cursor-pointer py-1"
+          >
+            <span className="flex items-center gap-1.5">
+              <span>🎨</span>
+              <span>{isEnglish ? 'Explanation style' : 'أسلوب الشرح'}</span>
+              <span className="text-[11px] font-semibold text-[#0284C7] bg-white px-2 py-0.5 rounded-full border border-[#BAE6FD]">
+                {({
+                  comprehensive: isEnglish ? 'Comprehensive' : 'شامل وتفصيلي',
+                  simplified: isEnglish ? 'Simplified' : 'مُبسّط',
+                  detailed: isEnglish ? 'Step-by-step' : 'مُفصّل خطوة بخطوة',
+                  examples: isEnglish ? 'With examples' : 'بأمثلة واقعية',
+                  engaging: isEnglish ? 'Engaging' : 'بأسلوب شيّق ومحبّب',
+                  exam_prep: isEnglish ? 'Exam prep' : 'تدريب اختبارات ونافس',
+                } as Record<string, string>)[explanationMode] || (isEnglish ? 'Comprehensive' : 'شامل وتفصيلي')}
               </span>
-              <p className="font-bold text-[#0F2A43] truncate" title={explanation.ktbbyReference?.officialBookTitle || explanation.subject}>
-                {explanation.ktbbyReference?.officialBookTitle || `كتاب ${explanation.subjectIdentified || explanation.subject}`}
-              </p>
-            </div>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-[#0284C7] transition-transform ${isStyleSectionOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
 
-            <div className="bg-[#F5F3FF] p-2.5 rounded-xl border border-[#DDD6FE] space-y-1">
-              <span className="text-[10px] font-bold text-[#7C3AED] block">
-                {isEnglish ? 'Unit / Chapter:' : 'الوحدة / الفصل:'}
-              </span>
-              <p className="font-bold text-[#0F2A43] truncate" title={explanation.ktbbyReference?.unitChapter || explanation.unitChapter || 'الوحدة المقررة'}>
-                {explanation.ktbbyReference?.unitChapter || explanation.unitChapter || 'الفصل المنهجي المقرر'}
-              </p>
-            </div>
-
-            <div className="bg-[#ECFDF5] p-2.5 rounded-xl border border-[#A7F3D0] space-y-1">
-              <span className="text-[10px] font-bold text-[#059669] block">
-                {isEnglish ? 'Grade & Stage:' : 'الصف والمرحلة:'}
-              </span>
-              <p className="font-bold text-[#0F2A43] truncate">
-                {explanation.gradeIdentified || explanation.grade}
-              </p>
-            </div>
-
-            <div className="bg-[#FFFBEB] p-2.5 rounded-xl border border-[#FDE68A] space-y-1">
-              <span className="text-[10px] font-bold text-[#D97706] block">
-                {isEnglish ? 'Page / Sources:' : 'الصفحة / نوع الشرح:'}
-              </span>
-              <p className="font-bold text-[#0F2A43] truncate">
-                {explanation.ktbbyReference?.pageNumber && explanation.ktbbyReference.pageNumber.trim() !== ''
-                  ? `صفحة ${explanation.ktbbyReference.pageNumber}`
-                  : (isEnglish ? 'AI explanation • Kottby & Maktabati' : 'شرح ذكاء اصطناعي • كتبي ومكتبتي')}
-              </p>
-            </div>
-          </div>
-
-          {/* Curriculum alignment summary note */}
-          {explanation.ktbbyReference?.verifiedSummary && (
-            <div className="text-[11px] text-[#0369A1] bg-[#E0F2FE]/60 p-2.5 rounded-xl border border-[#BAE6FD] flex items-start gap-2">
-              <GraduationCap className="w-4 h-4 shrink-0 mt-0.5 text-[#0284C7]" />
-              <p className="leading-relaxed">
-                <span className="font-bold">{isEnglish ? 'Curriculum Alignment: ' : 'ملاحظة المواءمة: '}</span>
-                {explanation.ktbbyReference.verifiedSummary}
-              </p>
+          {isStyleSectionOpen && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2.5 pb-1">
+              {[
+                { id: 'comprehensive', label: isEnglish ? 'Comprehensive' : 'شامل وتفصيلي', icon: '📚' },
+                { id: 'simplified', label: isEnglish ? 'Simplified' : 'مُبسّط', icon: '💡' },
+                { id: 'detailed', label: isEnglish ? 'Step-by-step' : 'مُفصّل خطوة بخطوة', icon: '🔢' },
+                { id: 'examples', label: isEnglish ? 'Examples' : 'بأمثلة واقعية', icon: '🌍' },
+                { id: 'engaging', label: isEnglish ? 'Engaging' : 'بأسلوب شيّق ومحبّب', icon: '✨' },
+                { id: 'exam_prep', label: isEnglish ? 'Exam prep' : 'تدريب اختبارات ونافس', icon: '🎯' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  id={`btn_mode_${m.id}`}
+                  disabled={isLoadingRegenerate}
+                  onClick={() => onChangeExplanationMode(m.id)}
+                  className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all border cursor-pointer disabled:opacity-50 ${
+                    explanationMode === m.id
+                      ? 'bg-gradient-to-l from-[#0EA5E9] to-[#8B5CF6] border-transparent text-white shadow-xs'
+                      : 'bg-white border-[#BAE6FD] text-[#1E3A5F] hover:bg-[#E0F2FE]'
+                  }`}
+                >
+                  <span className="ml-1">{m.icon}</span>
+                  {m.label}
+                </button>
+              ))}
             </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* DEDICATED BILINGUAL AUDIO PLAYER & READ-ALONG BAR */}
       <div className="p-4 sm:p-5 bg-gradient-to-r from-[#E0F2FE]/60 via-white to-[#F5F3FF]/60 border-b border-[#BAE6FD] print:hidden">
@@ -1509,8 +1481,72 @@ ${explanation.professorTip}`;
           />
         )}
 
+        {/* OFFICIAL SOURCE LINKS (Shown ONCE at the bottom of the result) */}
+        <div className="mt-8 rounded-2xl bg-gradient-to-br from-[#F0F9FF] via-white to-[#F5F3FF] border border-[#BAE6FD] p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#10B981] to-[#0EA5E9] text-white flex items-center justify-center shadow-xs shrink-0">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-xs sm:text-sm font-bold text-[#0F2A43] font-['Readex_Pro',sans-serif]">
+                    {isEnglish ? 'Official Sources' : 'روابط المصادر الرسمية'}
+                  </h3>
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0] flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-[#10B981]" />
+                    <span>{isEnglish ? 'AI explanation aligned with Saudi curriculum' : 'شرح ذكاء اصطناعي متوافق مع المنهج السعودي'}</span>
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#5B728A] mt-0.5">
+                  {isEnglish
+                    ? 'Official grade/book source: Kottby (www.kottby.net) • Secondary reference: Maktabati'
+                    : 'المصدر الرسمي للصف/الكتاب: منصة كتبي (www.kottby.net) • ومرجع ثانٍ: منصة مكتبتي'}
+                </p>
+              </div>
+            </div>
+
+            {explanation.ktbbyReference?.sourceUrl && (
+              <a
+                href={explanation.ktbbyReference.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-gradient-to-l from-[#0EA5E9] to-[#0284C7] hover:from-[#0284C7] hover:to-[#7C3AED] text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer self-start sm:self-auto shrink-0"
+              >
+                <span>{isEnglish ? 'Open Official Source on kottby.net' : 'فتح المصدر الرسمي في كتبي'}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#0F2A43] pt-1">
+            <span className="bg-[#F0F9FF] px-2.5 py-1 rounded-lg border border-[#BAE6FD] font-semibold">
+              {explanation.ktbbyReference?.officialBookTitle || `مقرر ${explanation.subjectIdentified || explanation.subject}`}
+            </span>
+            {(explanation.ktbbyReference?.unitChapter || explanation.unitChapter) && (
+              <span className="bg-[#F5F3FF] px-2.5 py-1 rounded-lg border border-[#DDD6FE] font-semibold">
+                {explanation.ktbbyReference?.unitChapter || explanation.unitChapter}
+              </span>
+            )}
+            <span className="bg-[#ECFDF5] px-2.5 py-1 rounded-lg border border-[#A7F3D0] font-semibold">
+              {explanation.gradeIdentified || explanation.grade}
+            </span>
+            {explanation.ktbbyReference?.pageNumber && String(explanation.ktbbyReference.pageNumber).trim() !== '' && (
+              <span className="bg-[#FFFBEB] px-2.5 py-1 rounded-lg border border-[#FDE68A] font-semibold">
+                صفحة {explanation.ktbbyReference.pageNumber}
+              </span>
+            )}
+          </div>
+
+          {explanation.ktbbyReference?.verifiedSummary && (
+            <p className="text-[11px] text-[#5B728A] leading-relaxed">
+              {explanation.ktbbyReference.verifiedSummary}
+            </p>
+          )}
+        </div>
+
         {/* Closing Dedication Card - Prominent on Board and Printed Worksheets */}
-        <div className="mt-8 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#F0F9FF] via-[#F5F3FF] to-[#FFFBEB] border border-[#BAE6FD] text-center space-y-1.5 shadow-2xs">
+        <div className="mt-5 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#F0F9FF] via-[#F5F3FF] to-[#FFFBEB] border border-[#BAE6FD] text-center space-y-1.5 shadow-2xs">
           <p className="text-xs sm:text-sm font-bold text-[#0F2A43] font-['Readex_Pro',sans-serif]">
             هذا التطبيق خالص لوجه الله تعالى
           </p>

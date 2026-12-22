@@ -82,8 +82,51 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
     });
   };
 
+  const handleTitleChange = (title: string) => {
+    onChange({
+      ...metadata,
+      detectedTitle: title,
+      isManuallyEdited: true,
+    });
+  };
+
+  const handleUnitChange = (unit: string) => {
+    onChange({
+      ...metadata,
+      unitNumber: unit,
+      isManuallyEdited: true,
+    });
+  };
+
   const availableGrades = GRADES_LIST.filter((g) => g.stage === metadata.stage);
-  const confirmationText = metadata.confirmationMessage || `تم تحديد ${metadata.grade} — ${metadata.subject} — ${metadata.term}`;
+
+  // Double-guard confidence > 90% only when BOTH unit number and book series are clearly printed
+  const bothPrintedClearly = Boolean(
+    metadata.isUnitPrintedClearly &&
+      metadata.isBookSeriesPrintedClearly &&
+      metadata.unitNumber &&
+      metadata.bookSeries
+  );
+  const parsedPercent = (() => {
+    if (typeof metadata.confidencePercent === 'number') return metadata.confidencePercent;
+    const match = String(metadata.confidence || '').match(/(\d{1,3})/);
+    return match ? parseInt(match[1], 10) : 0;
+  })();
+  const displayPercent = bothPrintedClearly
+    ? Math.min(parsedPercent, 95)
+    : Math.min(parsedPercent, 85);
+  const displayConfidenceLabel =
+    parsedPercent > 0 ? `${displayPercent}%` : metadata.confidence || 'غير مؤكدة';
+  const showNeedsConfirmation = Boolean(
+    !metadata.isManuallyEdited &&
+      (metadata.needsConfirmation || !bothPrintedClearly || !metadata.detectedTitle?.trim())
+  );
+
+  const confirmationText =
+    metadata.confirmationMessage ||
+    (showNeedsConfirmation
+      ? `تعرّف مبدئي على ${metadata.grade} — ${metadata.subject} — ${metadata.term} — يُرجى التأكيد`
+      : `تم تحديد ${metadata.grade} — ${metadata.subject} — ${metadata.term}`);
 
   return (
     <div className="bg-[#F0F9FF] border-2 border-[#38BDF8]/50 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
@@ -106,10 +149,15 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
                 <Lock className="w-3 h-3 text-emerald-950" />
                 تعديل يدوي معتمد
               </span>
+            ) : showNeedsConfirmation ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#78350F] bg-[#FEF3C7] px-2.5 py-1 rounded-full shadow-xs border border-[#FCD34D]">
+                <BookOpen className="w-3.5 h-3.5 text-[#D97706]" />
+                {`تعرّف غير مؤكد (${displayConfidenceLabel}) — يرجى التأكيد`}
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0F2A43] bg-[#FEF08A] px-2.5 py-1 rounded-full shadow-xs">
                 <CheckCircle2 className="w-3.5 h-3.5 text-[#0284C7]" />
-                {metadata.confidence ? `ثقة القراءة: ${metadata.confidence}` : 'قراءة ذكاء اصطناعي'}
+                {`ثقة القراءة: ${displayConfidenceLabel}`}
               </span>
             )}
           </div>
@@ -127,9 +175,13 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-lg">❓</span>
             <div>
-              <span className="text-sm font-bold text-white font-['Readex_Pro',sans-serif]">هل هذا صحيح؟</span>
+              <span className="text-sm font-bold text-white font-['Readex_Pro',sans-serif]">
+                {showNeedsConfirmation ? 'يرجى تأكيد البيانات المكتشفة' : 'هل هذا صحيح؟'}
+              </span>
               <p className="text-[11px] text-white/90">
-                راجع الصف والمادة قبل بدء الشرح للتأكد من ملاءمته لدرسك.
+                {showNeedsConfirmation
+                  ? 'لم يظهر رقم الوحدة واسم الكتاب معاً بوضوح على الصفحة — راجع ما اكتُشف وعدّله إن لزم قبل بدء الشرح.'
+                  : 'راجع الصف والمادة قبل بدء الشرح للتأكد من ملاءمته لدرسك.'}
               </p>
             </div>
           </div>
@@ -289,6 +341,30 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
                 className="w-full bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#0F2A43] focus:ring-2 focus:ring-[#0EA5E9]"
               />
             </div>
+
+            {/* Unit Number */}
+            <div>
+              <label className="block text-[10px] font-bold text-[#5B728A] mb-1">رقم الوحدة (اختياري):</label>
+              <input
+                type="text"
+                value={metadata.unitNumber || ''}
+                onChange={(e) => handleUnitChange(e.target.value)}
+                placeholder="مثال: 1 أو الأولى"
+                className="w-full bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#0F2A43] focus:ring-2 focus:ring-[#0EA5E9]"
+              />
+            </div>
+
+            {/* Detected Lesson Title */}
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-bold text-[#5B728A] mb-1">اسم الدرس المكتشف:</label>
+              <input
+                type="text"
+                value={metadata.detectedTitle || ''}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                placeholder="اكتب اسم الدرس كما يظهر في الصفحة"
+                className="w-full bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#0F2A43] focus:ring-2 focus:ring-[#0EA5E9]"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -297,7 +373,21 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
       <div className="bg-white border border-[#BAE6FD] rounded-xl p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 text-[#0F2A43] flex-wrap">
           <span className="text-[#5B728A] font-medium">الدرس المكتشف:</span>
-          <span className="font-bold text-[#0284C7]">{metadata.detectedTitle}</span>
+          {metadata.detectedTitle?.trim() ? (
+            <span className="font-bold text-[#0284C7]">{metadata.detectedTitle}</span>
+          ) : (
+            <span className="font-bold text-[#D97706]">لم يُكتشف بوضوح — يرجى التأكيد أو إدخاله من زر التصحيح اليدوي</span>
+          )}
+          {metadata.bookSeries && (
+            <span className="text-[#6D28D9] bg-[#F5F3FF] px-2 py-0.5 rounded-md border border-[#DDD6FE] font-bold">
+              {metadata.bookSeries}
+            </span>
+          )}
+          {metadata.unitNumber && (
+            <span className="text-[#065F46] bg-[#ECFDF5] px-2 py-0.5 rounded-md border border-[#A7F3D0] font-bold">
+              الوحدة {metadata.unitNumber}{metadata.unitTitle ? `: ${metadata.unitTitle}` : ''}
+            </span>
+          )}
           {metadata.pageNumber && (
             <span className="text-[#0369A1] bg-[#E0F2FE] px-2 py-0.5 rounded-md border border-[#BAE6FD]">
               صفحة {metadata.pageNumber}
@@ -307,7 +397,8 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
 
         <div className="text-[11px] text-[#5B728A]">
           المرحلة: <strong className="text-[#0F2A43]">{STAGES_CONFIG[metadata.stage]?.name || metadata.stage}</strong> | الصف:{' '}
-          <strong className="text-[#0F2A43]">{metadata.grade}</strong>
+          <strong className="text-[#0F2A43]">{metadata.grade}</strong> | المادة:{' '}
+          <strong className="text-[#0F2A43]">{metadata.subject}</strong>
         </div>
       </div>
     </div>

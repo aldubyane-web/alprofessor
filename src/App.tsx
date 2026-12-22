@@ -41,10 +41,13 @@ export default function App() {
   const [currentExplanation, setCurrentExplanation] = useState<ProfessorExplanation | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [explanationMode, setExplanationMode] = useState<string>('comprehensive');
   const [lastRequestPayload, setLastRequestPayload] = useState<{
     image?: string;
     text?: string;
     mode: string;
+    metadata?: ExtractedImageMetadata;
+    isManualConfirmed?: boolean;
   } | null>(null);
 
   // Active Sub-features for the current explanation
@@ -67,8 +70,22 @@ export default function App() {
       const savedPrefs = localStorage.getItem(PREFS_KEY);
       if (savedPrefs) {
         const parsed = JSON.parse(savedPrefs);
-        if (parsed.stage) setStage(parsed.stage);
-        if (parsed.grade) setGrade(parsed.grade);
+        const savedStage: StageKey | undefined =
+          parsed.stage === 'elementary' || parsed.stage === 'middle' || parsed.stage === 'high'
+            ? parsed.stage
+            : undefined;
+        const matchedGrade = parsed.grade
+          ? GRADES_LIST.find((g) => g.name === parsed.grade)
+          : undefined;
+        if (matchedGrade) {
+          setStage(matchedGrade.stage);
+          setGrade(matchedGrade.name);
+        } else if (savedStage) {
+          setStage(savedStage);
+          if (parsed.grade) setGrade(parsed.grade);
+        } else if (parsed.grade) {
+          setGrade(parsed.grade);
+        }
         if (parsed.subject) setSubject(parsed.subject);
         if (parsed.gender) setGender(parsed.gender);
         if (parsed.term) setTerm(parsed.term);
@@ -126,6 +143,7 @@ export default function App() {
     isManualConfirmed?: boolean;
   }) => {
     setLastRequestPayload(payload);
+    setExplanationMode(payload.mode || 'comprehensive');
     setIsLoading(true);
     setErrorMessage(null);
     ProfessorSpeaker.stop();
@@ -150,6 +168,9 @@ export default function App() {
         term: activeTerm,
         division: activeDivision,
         pageNumber: activePage,
+        unitNumber: payload.metadata?.unitNumber,
+        unitTitle: payload.metadata?.unitTitle,
+        bookSeries: payload.metadata?.bookSeries,
         isManualConfirmed: payload.isManualConfirmed || false,
       });
 
@@ -157,49 +178,16 @@ export default function App() {
         throw new Error(json.error || 'فشل في الحصول على شرح البروفيسور. يرجى المحاولة مرة أخرى.');
       }
 
-      // Auto-update or lock depending on manual confirmation
-      let finalStage: StageKey = activeStage;
-      let finalGrade: string = activeGrade;
-      let finalSubject: string = activeSubject;
-      let finalTerm: string = activeTerm;
+      // Student's pre-selected (or manually confirmed) stage, grade, subject, term are PRIMARY source of truth
+      const finalStage: StageKey = activeStage;
+      const finalGrade: string = activeGrade;
+      const finalSubject: string = activeSubject;
+      const finalTerm: string = activeTerm;
 
-      if (!payload.isManualConfirmed) {
-        if (json.data.stageIdentified && ['elementary', 'middle', 'high'].includes(json.data.stageIdentified)) {
-          finalStage = json.data.stageIdentified as StageKey;
-          setStage(finalStage);
-        } else if (json.data.gradeIdentified) {
-          const gStr = json.data.gradeIdentified.toLowerCase();
-          if (gStr.includes('ابتدائي') || gStr.includes('الابتدائي')) {
-            finalStage = 'elementary';
-            setStage('elementary');
-          } else if (gStr.includes('متوسط') || gStr.includes('المتوسط')) {
-            finalStage = 'middle';
-            setStage('middle');
-          } else if (gStr.includes('ثانوي') || gStr.includes('الثانوي') || gStr.includes('مسارات')) {
-            finalStage = 'high';
-            setStage('high');
-          }
-        }
-
-        if (json.data.gradeIdentified) {
-          finalGrade = json.data.gradeIdentified;
-          setGrade(finalGrade);
-        }
-        if (json.data.subjectIdentified) {
-          finalSubject = json.data.subjectIdentified;
-          setSubject(finalSubject);
-        }
-        if (json.data.termIdentified) {
-          finalTerm = json.data.termIdentified;
-          setTerm(finalTerm);
-        }
-      } else {
-        // User's manual selection is locked and kept
-        setStage(activeStage);
-        setGrade(activeGrade);
-        setSubject(activeSubject);
-        setTerm(activeTerm);
-      }
+      setStage(finalStage);
+      setGrade(finalGrade);
+      setSubject(finalSubject);
+      setTerm(finalTerm);
 
       const explanationData: ProfessorExplanation = {
         ...json.data,
@@ -480,6 +468,7 @@ export default function App() {
       <Header
         stage={stage}
         grade={grade}
+        subject={subject}
         gender={gender}
         onGenderToggle={() => setGender(gender === 'boy' ? 'girl' : 'boy')}
         onOpenHistory={() => setIsHistoryModalOpen(true)}
@@ -490,52 +479,23 @@ export default function App() {
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-        {/* Professor Live Avatar Banner */}
-        <ProfessorAvatar
-          status={isLoading ? 'analyzing' : currentExplanation ? 'ready' : 'idle'}
-          gender={gender}
-          isSpeaking={isSpeaking}
-          onToggleSpeech={() => {
-            if (!currentExplanation) return;
-            if (isSpeaking) {
-              ProfessorSpeaker.stop();
-            } else {
-              ProfessorSpeaker.speak(
-                currentExplanation.audioScript || currentExplanation.conceptExplanation,
-                currentExplanation.subject === 'english' ? 'en-US' : 'ar-SA'
-              );
-            }
-          }}
-          greeting={currentExplanation?.professorGreeting}
-        />
-
-        {/* Question & Photo Input Section - Primary Action */}
+        {/* Clean Single-Flow Home Screen: Track row + Photo button + Lesson input + Track chips */}
         <QuestionInputSection
           stage={stage}
           grade={grade}
           subject={subject}
           term={term}
+          explanationMode={explanationMode}
+          onSelectStage={setStage}
+          onSelectGrade={setGrade}
+          onSelectSubject={setSubject}
           onSubmit={handleExplainRequest}
           isLoading={isLoading}
         />
 
-        {/* Grade & Subject Selector - Collapsible / Secondary with Kottby Smart Gateway */}
-        <GradeSubjectSelector
-          selectedStage={stage}
-          onSelectStage={setStage}
-          selectedGrade={grade}
-          onSelectGrade={setGrade}
-          selectedSubject={subject}
-          onSelectSubject={setSubject}
-          term={term}
-          onSelectTerm={setTerm}
-          onFetchFromKottbyDirectly={handleFetchFromKottbyDirectly}
-          isLoadingKottby={isLoading}
-        />
-
         {/* Error Alert if any */}
         {errorMessage && (
-          <div className="bg-red-50/90 border border-red-200 text-red-900 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
+          <div className="max-w-3xl mx-auto bg-red-50/90 border border-red-200 text-red-900 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs animate-in fade-in">
             <div className="flex items-center gap-3 flex-1">
               <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
               <div className="text-xs sm:text-sm font-medium leading-relaxed">{errorMessage}</div>
@@ -579,6 +539,20 @@ export default function App() {
               isLoadingChat={isLoadingChat}
               gender={gender}
               onUpdateExplanation={setCurrentExplanation}
+              explanationMode={explanationMode}
+              isLoadingRegenerate={isLoading}
+              onChangeExplanationMode={(newMode) => {
+                setExplanationMode(newMode);
+                if (lastRequestPayload) {
+                  handleExplainRequest({ ...lastRequestPayload, mode: newMode });
+                } else {
+                  handleExplainRequest({
+                    image: currentExplanation.imagePreview,
+                    text: currentExplanation.extractedQuestion || currentExplanation.detectedTitle,
+                    mode: newMode,
+                  });
+                }
+              }}
             />
           </div>
         )}
