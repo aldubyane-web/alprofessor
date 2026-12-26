@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 import { SUBJECTS_LIST } from "../data/curriculumData";
+import { extractYouTubeVideoId } from "../utils/ienCode";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -952,6 +953,94 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
         ? BUSY_MESSAGE
         : error?.message || "حدث خطأ أثناء معالجة طلب الشرح مع البروفيسور.",
     };
+  }
+}
+
+export interface IenLessonLookupResult {
+  /** Official lesson title exactly as shown on منصة عين. */
+  title: string;
+  /** Official «دروس عين» YouTube watch URL (normalized), or null. */
+  youtubeUrl: string | null;
+}
+
+/**
+ * Parse the grounded lookup's raw reply into a validated result. Pure and
+ * defensive: malformed JSON, an empty title, or a non-YouTube "video" URL
+ * all degrade safely (null result, or a null youtubeUrl) — never a guess.
+ */
+export function parseIenLookupResponse(rawText: string): IenLessonLookupResult | null {
+  try {
+    const parsed = cleanAndParseJSON(rawText || "");
+    const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+    if (!title) return null;
+    let youtubeUrl: string | null = null;
+    const rawYt = typeof parsed?.youtubeUrl === "string" ? parsed.youtubeUrl.trim() : "";
+    const videoId = rawYt ? extractYouTubeVideoId(rawYt) : null;
+    if (videoId) {
+      youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    }
+    return { title, youtubeUrl };
+  } catch {
+    return null;
+  }
+}
+
+const IEN_LOOKUP_TIMEOUT_MS = 25_000;
+
+/**
+ * Grounded lookup of the REAL lesson behind a scanned عين (IEN) QR code.
+ *
+ * The printed code carries only coordinates (subject / unit / chapter /
+ * lesson numbers) — NOT the lesson title — so explaining from coordinates
+ * alone makes the model guess a different lesson. This single Gemini call
+ * with Google Search grounding enabled resolves the exact lesson page the
+ * QR points to and returns its official title plus the official «دروس عين»
+ * YouTube video for the same lesson.
+ *
+ * Hard contract: ANY failure (grounding unsupported, quota, timeout,
+ * unparseable reply) returns null and the caller continues with the
+ * coordinates-only flow exactly as before. This lookup never throws and
+ * never blocks the explanation beyond its own 25s cap.
+ */
+export async function lookupIenLesson(params: {
+  scannedUrl: string;
+  coordinatesText: string;
+  subjectName?: string;
+  gradeLabel?: string;
+  semesterLabel?: string;
+}): Promise<IenLessonLookupResult | null> {
+  const { scannedUrl, coordinatesText, subjectName, gradeLabel, semesterLabel } = params;
+  try {
+    const ai = getGeminiClient();
+    const prompt = `أنت مساعد بحث دقيق. استخدم بحث Google للتحقق من درس رسمي في منصة «عين» التعليمية السعودية (ien.edu.sa).
+
+رابط الدرس الممسوح من باركود الكتاب المدرسي: ${scannedUrl}
+بيانات الكود المفسَّرة من الباركود: ${coordinatesText}${gradeLabel ? ` — ${gradeLabel}` : ""}${semesterLabel ? ` — ${semesterLabel}` : ""}${subjectName ? ` — المادة: ${subjectName}` : ""}
+
+المطلوب:
+1. ابحث عن صفحة هذا الدرس بالضبط في موقع ien.edu.sa (الرابط أعلاه يعيد التوجيه إلى صفحة الدرس في المنصة) واذكر عنوان الدرس الرسمي كما يظهر حرفياً في منصة عين.
+2. ابحث عن فيديو هذا الدرس نفسه في قناة «دروس عين» الرسمية على يوتيوب وأعد رابط المشاهدة الكامل (youtube.com/watch?v=...).
+
+قواعد صارمة:
+- لا تخترع أي عنوان أو رابط إطلاقاً. إن لم تجد العنوان الرسمي لهذا الدرس بالضبط، أو لم تجد فيديوه الرسمي، فأعد قيمة فارغة "" للحقل المقابل.
+- أعد النتيجة بصيغة JSON فقط، دون أي شرح أو نص إضافي أو علامات تنسيق:
+{"title": "عنوان الدرس الرسمي أو فارغ", "youtubeUrl": "رابط فيديو يوتيوب أو فارغ"}`;
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: "gemini-3.7-flash",
+        contents: [{ text: prompt }],
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      }),
+      IEN_LOOKUP_TIMEOUT_MS,
+      "ien-lookup"
+    );
+    return parseIenLookupResponse(response.text || "");
+  } catch (err: any) {
+    console.warn("[IEN Lookup] Grounded lookup unavailable, continuing with coordinates only:", err?.message);
+    return null;
   }
 }
 

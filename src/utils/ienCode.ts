@@ -233,3 +233,104 @@ export const composeIenLessonQuery = (
   if (subjectPart && numbersPart) return `${subjectPart} — ${numbersPart}`;
   return subjectPart || numbersPart;
 };
+
+/** Split a composed coordinates line into its subject and numbers parts. */
+export const ienRecognitionParts = (
+  info: IenLessonInfo,
+  fallbackSubjectName?: string
+): { coordinates: string; subjectPart: string; numbersPart: string } => {
+  const coordinates = composeIenLessonQuery(info, fallbackSubjectName);
+  const idx = coordinates.indexOf(' — ');
+  if (idx >= 0) {
+    return {
+      coordinates,
+      subjectPart: coordinates.slice(0, idx),
+      numbersPart: coordinates.slice(idx + 3),
+    };
+  }
+  return { coordinates, subjectPart: coordinates, numbersPart: '' };
+};
+
+/**
+ * Recognition line when the grounded lookup verified the official عين
+ * title: «تم التعرّف من الباركود: فضل بناء المساجد — الدراسات الإسلامية،
+ * الوحدة الثانية، الفصل السادس، الدرس الثاني».
+ */
+export const buildIenVerifiedLine = (
+  title: string,
+  info: IenLessonInfo,
+  fallbackSubjectName?: string,
+  extras?: string[]
+): string => {
+  const { subjectPart, numbersPart } = ienRecognitionParts(info, fallbackSubjectName);
+  const core = [subjectPart, numbersPart].filter(Boolean).join('، ');
+  let line = core
+    ? `تم التعرّف من الباركود: ${title} — ${core}`
+    : `تم التعرّف من الباركود: ${title}`;
+  if (extras && extras.length > 0) line += ` (${extras.join('، ')})`;
+  return line;
+};
+
+/**
+ * Recognition line when NO official title could be verified. It must say
+ * plainly that the lesson was identified from the printed code's
+ * coordinates only — never present a coordinates guess as a verified title.
+ */
+export const buildIenUnverifiedLine = (
+  info: IenLessonInfo,
+  fallbackSubjectName?: string,
+  extras?: string[]
+): string => {
+  const { coordinates } = ienRecognitionParts(info, fallbackSubjectName);
+  let line = `تم التعرّف من الباركود: ${coordinates}`;
+  if (extras && extras.length > 0) line += ` (${extras.join('، ')})`;
+  line +=
+    ' — حُدّد الدرس من إحداثيات الكود في الكتاب فقط، ولم يُتحقَّق من عنوانه الرسمي في منصة عين';
+  return line;
+};
+
+/** Extract the video id from a YouTube watch / share / embed / shorts URL. */
+export const extractYouTubeVideoId = (url?: string | null): string | null => {
+  if (!url) return null;
+  const text = String(url).trim();
+  let host = '';
+  try {
+    host = new URL(text).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const isYoutubeHost =
+    host === 'youtu.be' ||
+    host === 'youtube.com' ||
+    host.endsWith('.youtube.com') ||
+    host.endsWith('youtube-nocookie.com');
+  if (!isYoutubeHost) return null;
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{4,20})/,
+    /youtu\.be\/([A-Za-z0-9_-]{4,20})/,
+    /youtube\.com\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{4,20})/,
+    /youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]{4,20})/,
+  ];
+  for (const pattern of patterns) {
+    const m = text.match(pattern);
+    if (m) return m[1];
+  }
+  return null;
+};
+
+/**
+ * YouTube search URL for an IEN lesson on the official «دروس عين» channel.
+ * Uses the verified official title when known; otherwise the decoded
+ * coordinates (subject + grade + unit/chapter/lesson).
+ */
+export const buildIenYoutubeSearchUrl = (parts: {
+  title?: string | null;
+  subjectName?: string | null;
+  gradeLabel?: string | null;
+  coordinatesText: string;
+}): string => {
+  const query = parts.title
+    ? `دروس عين ${parts.title}`
+    : `دروس عين ${parts.coordinatesText}${parts.gradeLabel ? ` ${parts.gradeLabel}` : ''}`;
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+};

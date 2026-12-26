@@ -30,6 +30,7 @@ import {
   ExternalLink,
   ShieldCheck,
   GraduationCap,
+  Youtube,
 } from 'lucide-react';
 import { ProfessorExplanation, QuizData, Flashcard, ChatMessage, GenderKey, ExplanationContent } from '../types';
 import { InteractiveQuiz } from './InteractiveQuiz';
@@ -386,6 +387,94 @@ ${explanation.professorTip}`;
           </p>
         </div>
       </div>
+
+      {/* Official IEN (عين) lesson card — present when this explanation came
+          from a textbook barcode scan. The scanned official lesson lives
+          INSIDE the result: one tap to the عين lesson page (with its video),
+          the official «دروس عين» video embedded when found, and a YouTube
+          search fallback for the exact lesson. */}
+      {explanation.ienScan && (
+        <div className="p-4 sm:p-5 bg-[#FFFBEB] border-b border-[#FDE68A] space-y-3 print:hidden">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-sm font-black text-[#92400E]">
+              <GraduationCap className="w-5 h-5 text-[#D97706]" />
+              الدرس الرسمي في منصة عين
+            </span>
+            {explanation.ienScan.titleVerified && explanation.ienScan.officialTitle ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 rounded-full">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                تم التحقق من العنوان الرسمي
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] bg-white border border-[#FDE68A] px-2 py-0.5 rounded-full">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                حُدّد الدرس من إحداثيات باركود الكتاب فقط
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-0.5">
+            <p className="text-sm sm:text-base font-black text-[#0F2A43] leading-relaxed">
+              {explanation.ienScan.officialTitle || explanation.ienScan.coordinatesText}
+            </p>
+            {[
+              explanation.ienScan.titleVerified ? explanation.ienScan.coordinatesText : null,
+              explanation.ienScan.gradeLabel,
+              explanation.ienScan.semesterLabel,
+            ].filter(Boolean).length > 0 && (
+              <p className="text-xs font-semibold text-[#64748B]">
+                {[
+                  explanation.ienScan.titleVerified ? explanation.ienScan.coordinatesText : null,
+                  explanation.ienScan.gradeLabel,
+                  explanation.ienScan.semesterLabel,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </p>
+            )}
+          </div>
+
+          {explanation.ienScan.youtubeVideoId && (
+            <div className="bg-white border border-[#FDE68A] rounded-2xl p-3 space-y-2">
+              <p className="flex items-center gap-1.5 text-xs font-black text-[#B91C1C]">
+                <Youtube className="w-4 h-4" />
+                فيديو الدرس الرسمي — دروس عين
+              </p>
+              <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+                <iframe
+                  src={`https://www.youtube.com/embed/${explanation.ienScan.youtubeVideoId}`}
+                  title="فيديو الدرس الرسمي — دروس عين"
+                  className="absolute inset-0 w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  loading="lazy"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={explanation.ienScan.scannedUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#D97706] to-[#F59E0B] hover:from-[#B45309] hover:to-[#D97706] text-white text-sm font-black shadow-sm transition-all active:scale-95"
+            >
+              <ExternalLink className="w-4 h-4" />
+              افتح الدرس في منصة عين
+            </a>
+            <a
+              href={explanation.ienScan.youtubeSearchUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-[#FECACA] hover:bg-[#FEF2F2] text-[#B91C1C] text-sm font-black transition-all active:scale-95"
+            >
+              <Youtube className="w-4 h-4" />
+              ابحث عن الدرس في يوتيوب
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Extracted Question Box */}
       <div className="p-4 sm:p-5 bg-[#F0F9FF] border-b border-[#BAE6FD]">

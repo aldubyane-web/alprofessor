@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { BarcodeScanner } from './BarcodeScanner';
-import { StageKey, ExtractedImageMetadata } from '../types';
+import { StageKey, ExtractedImageMetadata, IenScanInfo } from '../types';
+import { lookupIenLesson } from '../services/geminiService';
 import {
   STAGES_CONFIG,
   GRADES_LIST,
@@ -29,6 +30,10 @@ import {
   arabicOrdinal,
   gradeLabelAr,
   semesterLabelAr,
+  buildIenVerifiedLine,
+  buildIenUnverifiedLine,
+  extractYouTubeVideoId,
+  buildIenYoutubeSearchUrl,
   IenLessonInfo,
 } from '../utils/ienCode';
 
@@ -106,6 +111,7 @@ interface QuestionInputSectionProps {
     mode: string;
     metadata?: ExtractedImageMetadata;
     isManualConfirmed?: boolean;
+    ienScan?: IenScanInfo;
   }) => void;
   isLoading: boolean;
 }
@@ -136,6 +142,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   const [isScannerOpen, setIsScannerOpen] = useState<boolean>(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [scanSuccess, setScanSuccess] = useState<string | null>(null);
+  const [isIenLookupRunning, setIsIenLookupRunning] = useState<boolean>(false);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
@@ -364,7 +371,8 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   const handleFormSubmit = (
     e?: React.FormEvent,
     overrideText?: string,
-    overrideMetadata?: ExtractedImageMetadata | null
+    overrideMetadata?: ExtractedImageMetadata | null,
+    overrideIenScan?: IenScanInfo | null
   ) => {
     if (e) e.preventDefault();
     const finalText = (overrideText !== undefined ? overrideText : questionText).trim();
@@ -379,6 +387,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       mode: explanationMode,
       metadata: effectiveMetadata || undefined,
       isManualConfirmed: effectiveMetadata?.isManuallyEdited || false,
+      ienScan: overrideIenScan || undefined,
     });
   };
 
@@ -430,6 +439,94 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     };
   };
 
+  // IEN (عين) scan flow. The printed code holds only coordinates (subject /
+  // unit / chapter / lesson numbers), never the lesson title — explaining
+  // from coordinates alone made the model guess a DIFFERENT lesson. So:
+  // 1) show the coordinates recognition immediately, marked as "verifying";
+  // 2) run ONE grounded lookup (25s cap, failure-proof) for the official
+  //    عين title and the official «دروس عين» YouTube video;
+  // 3) explain the FOUND title when verified (coordinates kept as
+  //    supporting context); otherwise explain the coordinates exactly as
+  //    before, with the recognition line honestly saying coordinates-only.
+  // The scanned URL + outcome travel with the submit as `ienScan`, so the
+  // official lesson link and video stay attached to the result board.
+  const handleIenScan = async (scannedUrl: string, info: IenLessonInfo) => {
+    const fallbackSubjectName = resolveSubjectName(subject);
+    const coordinates = composeIenLessonQuery(info, fallbackSubjectName);
+    const gradeLbl = info.gradeNumber !== null ? gradeLabelAr(info.gradeNumber) : undefined;
+    const semLbl = info.semester !== null ? semesterLabelAr(info.semester) : undefined;
+    const extras: string[] = [];
+    if (gradeLbl) extras.push(gradeLbl);
+    if (semLbl) extras.push(semLbl);
+    const codeSubjectDiffers =
+      info.subjectName !== null &&
+      info.subjectAppId !== activeSubjectId &&
+      fallbackSubjectName !== info.subjectName;
+
+    setScanNotice(null);
+    setScanSuccess(
+      `تم التعرّف من الباركود: ${coordinates} — جارٍ التحقق من عنوان الدرس الرسمي في منصة عين…`
+    );
+    setIsIenLookupRunning(true);
+
+    let lookup: { title: string; youtubeUrl: string | null } | null = null;
+    try {
+      lookup = await lookupIenLesson({
+        scannedUrl,
+        coordinatesText: coordinates,
+        subjectName: info.subjectName || fallbackSubjectName,
+        gradeLabel: gradeLbl,
+        semesterLabel: semLbl,
+      });
+    } catch {
+      lookup = null;
+    }
+    setIsIenLookupRunning(false);
+
+    const youtubeVideoId = lookup?.youtubeUrl
+      ? extractYouTubeVideoId(lookup.youtubeUrl)
+      : null;
+    const ienScan: IenScanInfo = {
+      scannedUrl,
+      code: info.code,
+      subjectName: info.subjectName || undefined,
+      gradeLabel: gradeLbl,
+      semesterLabel: semLbl,
+      coordinatesText: coordinates,
+      officialTitle: lookup?.title || undefined,
+      titleVerified: !!lookup?.title,
+      youtubeUrl: youtubeVideoId && lookup?.youtubeUrl ? lookup.youtubeUrl : undefined,
+      youtubeVideoId: youtubeVideoId || undefined,
+      youtubeSearchUrl: buildIenYoutubeSearchUrl({
+        title: lookup?.title,
+        subjectName: info.subjectName || fallbackSubjectName,
+        gradeLabel: gradeLbl,
+        coordinatesText: coordinates,
+      }),
+    };
+
+    let line: string;
+    let submitText: string;
+    let detectedTitleForMetadata: string;
+    if (lookup?.title) {
+      line = buildIenVerifiedLine(lookup.title, info, fallbackSubjectName, extras);
+      // The verified official title IS the lesson name; the decoded
+      // coordinates ride along as supporting context in the request.
+      submitText = `${lookup.title} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
+      detectedTitleForMetadata = lookup.title;
+    } else {
+      line = buildIenUnverifiedLine(info, fallbackSubjectName, extras);
+      submitText = coordinates;
+      detectedTitleForMetadata = coordinates;
+    }
+    if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
+
+    const metadata = buildIenMetadata(info, detectedTitleForMetadata);
+    setScanSuccess(line);
+    setQuestionText(submitText);
+    handleFormSubmit(undefined, submitText, metadata, ienScan);
+  };
+
   // Barcode / QR scanned from the printed textbook: identify the lesson and
   // explain it right away through the same submit path as the lesson chips.
   const handleBarcodeScanned = (rawText: string) => {
@@ -438,28 +535,11 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     if (!raw) return;
 
     // Saudi «عين» (IEN) lesson QR: the URL carries a structured code, not a
-    // readable lesson name. Translate it (subject, unit, chapter, lesson,
-    // grade, semester) into a proper lesson query and explain immediately.
+    // readable lesson name. Resolve the REAL lesson behind it (grounded
+    // lookup of the official عين title + official video) and explain it.
     const ien = parseIenLessonCode(raw);
     if (ien) {
-      const query = composeIenLessonQuery(ien, resolveSubjectName(subject));
-      const metadata = buildIenMetadata(ien, query);
-
-      let line = `تم التعرّف من الباركود: ${query}`;
-      const extras: string[] = [];
-      if (ien.gradeNumber !== null) extras.push(gradeLabelAr(ien.gradeNumber));
-      if (ien.semester !== null) extras.push(semesterLabelAr(ien.semester));
-      if (extras.length > 0) line += ` (${extras.join('، ')})`;
-      const codeSubjectDiffers =
-        ien.subjectName !== null &&
-        ien.subjectAppId !== activeSubjectId &&
-        resolveSubjectName(subject) !== ien.subjectName;
-      if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
-
-      setScanNotice(null);
-      setScanSuccess(line);
-      setQuestionText(query);
-      handleFormSubmit(undefined, query, metadata);
+      void handleIenScan(raw, ien);
       return;
     }
 
@@ -591,7 +671,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
               type="button"
               id="btn_scan_barcode"
               onClick={() => setIsScannerOpen(true)}
-              disabled={isLoading}
+              disabled={isLoading || isIenLookupRunning}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl border-2 border-dashed border-[#0EA5E9] bg-[#F0F9FF] hover:bg-[#E0F2FE] text-[#0284C7] text-sm font-black transition-all active:scale-95 cursor-pointer disabled:opacity-50"
             >
               <ScanBarcode className="w-5 h-5" />

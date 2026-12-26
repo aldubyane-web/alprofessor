@@ -14,6 +14,7 @@ import {
   QuizData,
   StageKey,
   ExtractedImageMetadata,
+  IenScanInfo,
 } from './types';
 import { GRADES_LIST } from './data/curriculumData';
 import { ProfessorSpeaker } from './utils/speech';
@@ -49,6 +50,7 @@ export default function App() {
     mode: string;
     metadata?: ExtractedImageMetadata;
     isManualConfirmed?: boolean;
+    ienScan?: IenScanInfo;
   } | null>(null);
 
   // Active Sub-features for the current explanation
@@ -142,6 +144,7 @@ export default function App() {
     mode: string;
     metadata?: ExtractedImageMetadata;
     isManualConfirmed?: boolean;
+    ienScan?: IenScanInfo;
   }) => {
     setLastRequestPayload(payload);
     setExplanationMode(payload.mode || 'comprehensive');
@@ -197,6 +200,7 @@ export default function App() {
         id: `exp_${Date.now()}`,
         timestamp: Date.now(),
         imagePreview: payload.image,
+        ienScan: payload.ienScan,
         stage: finalStage,
         grade: finalGrade,
         subject: finalSubject,

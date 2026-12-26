@@ -145,10 +145,42 @@ export interface ExplanationContent {
   secondarySource?: SecondarySourceReference;
 }
 
+/**
+ * First-class record of a textbook barcode scan of a Saudi «عين» (IEN)
+ * lesson QR code. Kept on the explanation itself so the official lesson
+ * link (and its video) stays attached to the result board — and to the
+ * saved explanation — instead of living only in a transient toast.
+ */
+export interface IenScanInfo {
+  /** The exact scanned IEN lesson URL from the textbook QR code. */
+  scannedUrl: string;
+  /** The dash-code found in the URL (e.g. L-GE-PE-K05-SM1-ISLM-U2-CH6-L2). */
+  code: string;
+  /** Arabic subject name decoded from the code, when known. */
+  subjectName?: string;
+  /** Grade label decoded from the code («الصف الخامس»). */
+  gradeLabel?: string;
+  /** Semester label decoded from the code («الفصل الدراسي الأول»). */
+  semesterLabel?: string;
+  /** Coordinates line: «الدراسات الإسلامية — الوحدة الثانية، الفصل السادس، الدرس الثاني». */
+  coordinatesText: string;
+  /** Official lesson title as shown on منصة عين, from the grounded lookup. */
+  officialTitle?: string;
+  /** True only when officialTitle was actually verified via the lookup. */
+  titleVerified: boolean;
+  /** Official «دروس عين» YouTube watch URL, when one was found. */
+  youtubeUrl?: string;
+  /** YouTube video id extracted from youtubeUrl, for the embed player. */
+  youtubeVideoId?: string;
+  /** YouTube search URL fallback for this exact lesson. */
+  youtubeSearchUrl: string;
+}
+
 export interface ProfessorExplanation extends ExplanationContent {
   id: string;
   timestamp: number;
   imagePreview?: string;
+  ienScan?: IenScanInfo;
   stage: StageKey;
   grade: string;
   subject: string;
