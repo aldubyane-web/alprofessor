@@ -505,9 +505,20 @@ export async function synthesizeSpeech(params: {
       chosenVoice = voiceGender === "female" ? "Kore" : "Charon";
     }
 
+    // Director's brief: without delivery direction the TTS model reads the
+    // bare text flat and robotic. Prefix a warm-teacher performance brief so
+    // the narration sounds like a real teacher, not a machine. The brief is
+    // added AFTER normalization/slicing and is NOT part of the cache key
+    // (the key stays based on speechText above).
+    const ttsPrompt = isEng
+      ? "In the voice of a warm, natural teacher, at a calm pace with a friendly encouraging tone, clear articulation and natural pauses at commas and periods, as if explaining to a student sitting in front of you: " +
+        speechText
+      : "بأسلوب معلّم سعودي دافئ وطبيعي، ووتيرة هادئة ونبرة ودودة مشجّعة، مع وضوح مخارج الحروف ووقفات طبيعية عند الفواصل والنقاط، وكأنك تشرح لطالب يجلس أمامك: " +
+        speechText;
+
     const response = await ai.models.generateContent({
       model: "gemini-3.1-flash-tts-preview",
-      contents: [{ parts: [{ text: speechText }] }],
+      contents: [{ parts: [{ text: ttsPrompt }] }],
       config: {
         responseModalities: [Modality.AUDIO],
         speechConfig: {
