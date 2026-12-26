@@ -60,7 +60,7 @@ const cache = new Map<string, IenYouTubeResult | null>();
 
 function getYouTubeApiKey(): string {
   try {
-    const value = (import.meta as any)?.env?.VITE_YOUTUBE_API_KEY;
+    const value = import.meta.env.VITE_YOUTUBE_API_KEY;
     return typeof value === "string" ? value.trim() : "";
   } catch {
     return "";
