@@ -23,6 +23,14 @@ import {
   getKottbyLessonsForSelection,
 } from '../data/curriculumData';
 import { rotateImage, autoEnhanceImage, downscaleImageForUpload } from '../utils/imageProcess';
+import {
+  parseIenLessonCode,
+  composeIenLessonQuery,
+  arabicOrdinal,
+  gradeLabelAr,
+  semesterLabelAr,
+  IenLessonInfo,
+} from '../utils/ienCode';
 
 // Clean one URL segment / param value into a readable lesson query, or return
 // null when it looks like an opaque id (digits only, long hex, generic word).
@@ -127,6 +135,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isScannerOpen, setIsScannerOpen] = useState<boolean>(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [scanSuccess, setScanSuccess] = useState<string | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
@@ -163,6 +172,8 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     setQuestionText('');
     setExtractedMetadata(null);
     setImagePreview(null);
+    setScanNotice(null);
+    setScanSuccess(null);
     stopCamera();
   };
 
@@ -347,24 +358,76 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     }
   };
 
-  // Handle Form Submit
-  const handleFormSubmit = (e?: React.FormEvent, overrideText?: string) => {
+  // Handle Form Submit. Callers may pass an explicit metadata override
+  // (e.g. an IEN barcode parse); App treats metadata grade/subject/stage/term
+  // as the authoritative constraints for the explanation prompt.
+  const handleFormSubmit = (
+    e?: React.FormEvent,
+    overrideText?: string,
+    overrideMetadata?: ExtractedImageMetadata | null
+  ) => {
     if (e) e.preventDefault();
     const finalText = (overrideText !== undefined ? overrideText : questionText).trim();
     if (!imagePreview && !finalText) return;
+
+    const effectiveMetadata =
+      overrideMetadata !== undefined ? overrideMetadata : extractedMetadata;
 
     onSubmit({
       image: imagePreview || undefined,
       text: finalText || undefined,
       mode: explanationMode,
-      metadata: extractedMetadata || undefined,
-      isManualConfirmed: extractedMetadata?.isManuallyEdited || false,
+      metadata: effectiveMetadata || undefined,
+      isManualConfirmed: effectiveMetadata?.isManuallyEdited || false,
     });
   };
 
   const handleChipClick = (lessonTitle: string) => {
     setQuestionText(lessonTitle);
     handleFormSubmit(undefined, lessonTitle);
+  };
+
+  // Build the authoritative metadata override for an IEN barcode parse:
+  // resolve the code's grade to a real app grade entry (K05 → الصف الخامس
+  // الابتدائي, K08 → الصف الثاني متوسط, ...) and its subject to an app
+  // subject id valid for that stage. Returns null when neither resolves —
+  // the composed query text still carries the full lesson identity.
+  const buildIenMetadata = (
+    info: IenLessonInfo,
+    query: string
+  ): ExtractedImageMetadata | null => {
+    let gradeEntry: (typeof GRADES_LIST)[number] | undefined;
+    if (info.gradeNumber !== null) {
+      const derivedStage: StageKey =
+        info.gradeNumber <= 6 ? 'elementary' : info.gradeNumber <= 9 ? 'middle' : 'high';
+      const withinStage =
+        info.gradeNumber <= 6
+          ? info.gradeNumber
+          : info.gradeNumber <= 9
+            ? info.gradeNumber - 6
+            : info.gradeNumber - 9;
+      const ordinal = arabicOrdinal(withinStage, 'm');
+      gradeEntry = GRADES_LIST.find(
+        (g) => g.stage === derivedStage && g.name.includes(ordinal)
+      );
+    }
+    const effectiveStage: StageKey = gradeEntry?.stage ?? stage;
+    const subjectEntry = info.subjectAppId
+      ? SUBJECTS_LIST.find(
+          (s) => s.id === info.subjectAppId && s.stages.includes(effectiveStage)
+        )
+      : undefined;
+    if (!gradeEntry && !subjectEntry) return null;
+    return {
+      stage: effectiveStage,
+      grade: gradeEntry?.name ?? grade,
+      division,
+      subject: subjectEntry?.id ?? subject,
+      term: info.semester !== null ? semesterLabelAr(info.semester) : term,
+      unitNumber: info.unit !== null ? String(info.unit) : undefined,
+      detectedTitle: query,
+      isManuallyEdited: false,
+    };
   };
 
   // Barcode / QR scanned from the printed textbook: identify the lesson and
@@ -374,13 +437,41 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     const raw = (rawText || '').trim();
     if (!raw) return;
 
+    // Saudi «عين» (IEN) lesson QR: the URL carries a structured code, not a
+    // readable lesson name. Translate it (subject, unit, chapter, lesson,
+    // grade, semester) into a proper lesson query and explain immediately.
+    const ien = parseIenLessonCode(raw);
+    if (ien) {
+      const query = composeIenLessonQuery(ien, resolveSubjectName(subject));
+      const metadata = buildIenMetadata(ien, query);
+
+      let line = `تم التعرّف من الباركود: ${query}`;
+      const extras: string[] = [];
+      if (ien.gradeNumber !== null) extras.push(gradeLabelAr(ien.gradeNumber));
+      if (ien.semester !== null) extras.push(semesterLabelAr(ien.semester));
+      if (extras.length > 0) line += ` (${extras.join('، ')})`;
+      const codeSubjectDiffers =
+        ien.subjectName !== null &&
+        ien.subjectAppId !== activeSubjectId &&
+        resolveSubjectName(subject) !== ien.subjectName;
+      if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
+
+      setScanNotice(null);
+      setScanSuccess(line);
+      setQuestionText(query);
+      handleFormSubmit(undefined, query, metadata);
+      return;
+    }
+
     const lessonQuery = extractLessonQueryFromCode(raw);
     if (lessonQuery) {
       setScanNotice(null);
+      setScanSuccess(null);
       setQuestionText(lessonQuery);
       handleFormSubmit(undefined, lessonQuery);
     } else {
       // Code was read but holds no readable lesson name (e.g. an opaque link).
+      setScanSuccess(null);
       setQuestionText(raw);
       setScanNotice(
         'تمت قراءة الباركود بنجاح، لكن لم نتمكّن من تحديد اسم الدرس منه تلقائيًا. يمكنك الضغط على «اشرح الدرس»، أو تصوير صفحة الدرس من كتابك ليتعرّف عليها البروفيسور.'
@@ -564,6 +655,24 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
               </p>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Recognition line after a successful IEN (عين) barcode parse */}
+      {scanSuccess && (
+        <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-2xl px-4 py-3 flex items-start gap-2">
+          <CheckCircle2 className="w-4.5 h-4.5 text-[#059669] shrink-0 mt-0.5" />
+          <p className="flex-1 text-xs sm:text-sm font-bold text-[#065F46] leading-relaxed">
+            {scanSuccess}
+          </p>
+          <button
+            type="button"
+            onClick={() => setScanSuccess(null)}
+            className="p-1 rounded-lg hover:bg-[#A7F3D0]/60 text-[#065F46] cursor-pointer shrink-0"
+            aria-label="إغلاق رسالة التعرّف"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
