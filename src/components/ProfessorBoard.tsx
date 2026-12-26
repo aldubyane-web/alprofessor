@@ -411,6 +411,12 @@ ${explanation.professorTip}`;
                 حُدّد الدرس من إحداثيات باركود الكتاب فقط
               </span>
             )}
+            {!explanation.ienScan.titleVerified && explanation.ienScan.officialVideo && explanation.ienScan.youtubeVideoId && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-2 py-0.5 rounded-full">
+                <Youtube className="w-3.5 h-3.5" />
+                فيديو رسمي من عين دروس
+              </span>
+            )}
           </div>
 
           <div className="space-y-0.5">
@@ -438,12 +444,12 @@ ${explanation.professorTip}`;
             <div className="bg-white border border-[#FDE68A] rounded-2xl p-3 space-y-2">
               <p className="flex items-center gap-1.5 text-xs font-black text-[#B91C1C]">
                 <Youtube className="w-4 h-4" />
-                فيديو الدرس الرسمي — دروس عين
+                {explanation.ienScan.officialVideo ? 'فيديو الدرس الرسمي — دروس عين' : 'فيديو الدرس — يوتيوب'}
               </p>
               <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
                 <iframe
                   src={`https://www.youtube.com/embed/${explanation.ienScan.youtubeVideoId}`}
-                  title="فيديو الدرس الرسمي — دروس عين"
+                  title={explanation.ienScan.officialVideo ? 'فيديو الدرس الرسمي — دروس عين' : 'فيديو الدرس — يوتيوب'}
                   className="absolute inset-0 w-full h-full"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   allowFullScreen

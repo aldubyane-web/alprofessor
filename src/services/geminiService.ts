@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 import { SUBJECTS_LIST } from "../data/curriculumData";
-import { extractYouTubeVideoId } from "../utils/ienCode";
+import { lookupIenLessonOnYouTube } from "./youtubeService";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -957,50 +957,37 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 }
 
 export interface IenLessonLookupResult {
-  /** Official lesson title exactly as shown on منصة عين. */
-  title: string;
-  /** Official «دروس عين» YouTube watch URL (normalized), or null. */
+  /**
+   * Verified official lesson title, or null. A title is ONLY ever returned
+   * when it was extracted from the official «عين دروس» channel's own video
+   * title for this lesson — never a model guess.
+   */
+  title: string | null;
+  /** YouTube watch URL of the lesson video, or null when none was found. */
   youtubeUrl: string | null;
+  /** True when youtubeUrl is a video from the official «عين دروس» channel. */
+  officialChannel: boolean;
 }
 
 /**
- * Parse the grounded lookup's raw reply into a validated result. Pure and
- * defensive: malformed JSON, an empty title, or a non-YouTube "video" URL
- * all degrade safely (null result, or a null youtubeUrl) — never a guess.
- */
-export function parseIenLookupResponse(rawText: string): IenLessonLookupResult | null {
-  try {
-    const parsed = cleanAndParseJSON(rawText || "");
-    const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
-    if (!title) return null;
-    let youtubeUrl: string | null = null;
-    const rawYt = typeof parsed?.youtubeUrl === "string" ? parsed.youtubeUrl.trim() : "";
-    const videoId = rawYt ? extractYouTubeVideoId(rawYt) : null;
-    if (videoId) {
-      youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
-    }
-    return { title, youtubeUrl };
-  } catch {
-    return null;
-  }
-}
-
-const IEN_LOOKUP_TIMEOUT_MS = 25_000;
-
-/**
- * Grounded lookup of the REAL lesson behind a scanned عين (IEN) QR code.
+ * Resolve the REAL lesson behind a scanned عين (IEN) QR code.
  *
  * The printed code carries only coordinates (subject / unit / chapter /
  * lesson numbers) — NOT the lesson title — so explaining from coordinates
- * alone makes the model guess a different lesson. This single Gemini call
- * with Google Search grounding enabled resolves the exact lesson page the
- * QR points to and returns its official title plus the official «دروس عين»
- * YouTube video for the same lesson.
+ * alone makes the model guess a different lesson.
  *
- * Hard contract: ANY failure (grounding unsupported, quota, timeout,
- * unparseable reply) returns null and the caller continues with the
- * coordinates-only flow exactly as before. This lookup never throws and
- * never blocks the explanation beyond its own 25s cap.
+ * History: this used to ask Gemini with Google Search grounding for the
+ * title + video. In production EVERY grounded call on this project's key
+ * returns 429 RESOURCE_EXHAUSTED (grounding has its own quota, which is
+ * exhausted) while plain calls succeed — the grounded lookup could never
+ * work. The source is now the YouTube Data API v3 (see youtubeService):
+ * the official «عين دروس» channel's video for the lesson provides both
+ * the in-app video and, when its title is parseable, the verified title.
+ *
+ * Hard contract: ANY failure (no VITE_YOUTUBE_API_KEY configured, API
+ * error, timeout, no match) returns null — or a video-only result — and
+ * the caller continues with the coordinates-only flow exactly as before.
+ * This lookup never throws and never blocks beyond ~12s.
  */
 export async function lookupIenLesson(params: {
   scannedUrl: string;
@@ -1008,38 +995,30 @@ export async function lookupIenLesson(params: {
   subjectName?: string;
   gradeLabel?: string;
   semesterLabel?: string;
+  code?: string;
+  gradeNumber?: number | null;
+  unit?: number | null;
+  chapter?: number | null;
+  lesson?: number | null;
 }): Promise<IenLessonLookupResult | null> {
-  const { scannedUrl, coordinatesText, subjectName, gradeLabel, semesterLabel } = params;
   try {
-    const ai = getGeminiClient();
-    const prompt = `أنت مساعد بحث دقيق. استخدم بحث Google للتحقق من درس رسمي في منصة «عين» التعليمية السعودية (ien.edu.sa).
-
-رابط الدرس الممسوح من باركود الكتاب المدرسي: ${scannedUrl}
-بيانات الكود المفسَّرة من الباركود: ${coordinatesText}${gradeLabel ? ` — ${gradeLabel}` : ""}${semesterLabel ? ` — ${semesterLabel}` : ""}${subjectName ? ` — المادة: ${subjectName}` : ""}
-
-المطلوب:
-1. ابحث عن صفحة هذا الدرس بالضبط في موقع ien.edu.sa (الرابط أعلاه يعيد التوجيه إلى صفحة الدرس في المنصة) واذكر عنوان الدرس الرسمي كما يظهر حرفياً في منصة عين.
-2. ابحث عن فيديو هذا الدرس نفسه في قناة «دروس عين» الرسمية على يوتيوب وأعد رابط المشاهدة الكامل (youtube.com/watch?v=...).
-
-قواعد صارمة:
-- لا تخترع أي عنوان أو رابط إطلاقاً. إن لم تجد العنوان الرسمي لهذا الدرس بالضبط، أو لم تجد فيديوه الرسمي، فأعد قيمة فارغة "" للحقل المقابل.
-- أعد النتيجة بصيغة JSON فقط، دون أي شرح أو نص إضافي أو علامات تنسيق:
-{"title": "عنوان الدرس الرسمي أو فارغ", "youtubeUrl": "رابط فيديو يوتيوب أو فارغ"}`;
-
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.7-flash",
-        contents: [{ text: prompt }],
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      }),
-      IEN_LOOKUP_TIMEOUT_MS,
-      "ien-lookup"
-    );
-    return parseIenLookupResponse(response.text || "");
+    const yt = await lookupIenLessonOnYouTube({
+      code: params.code || params.scannedUrl,
+      subjectName: params.subjectName,
+      gradeLabel: params.gradeLabel,
+      gradeNumber: params.gradeNumber,
+      unit: params.unit,
+      chapter: params.chapter,
+      lesson: params.lesson,
+    });
+    if (!yt) return null;
+    return {
+      title: yt.titleVerified ? yt.title : null,
+      youtubeUrl: yt.youtubeUrl,
+      officialChannel: yt.officialChannel,
+    };
   } catch (err: any) {
-    console.warn("[IEN Lookup] Grounded lookup unavailable, continuing with coordinates only:", err?.message);
+    console.warn("[IEN Lookup] YouTube lookup unavailable, continuing with coordinates only:", err?.message);
     return null;
   }
 }

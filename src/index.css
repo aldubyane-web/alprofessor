@@ -1,1 +1,13 @@
 @import "tailwindcss";
+
+/* Final safety net against horizontal page overflow on narrow phones.
+   Root-cause fixes live in the components (the header action row wraps,
+   flex children carry min-w-0); this guard only catches stragglers.
+   `clip` — unlike `hidden` — creates no scroll container, so the sticky
+   header keeps working. */
+html,
+body,
+#root {
+  overflow-x: clip;
+  max-width: 100%;
+}

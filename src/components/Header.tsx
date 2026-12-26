@@ -109,9 +109,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#BAE6FD] shadow-sm">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-16 py-2 sm:py-0 sm:h-16 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         {/* Logo & Brand */}
-        <div className="flex items-center gap-3 cursor-pointer" onClick={onNewSession} id="brand_header_logo">
+        <div className="flex items-center gap-3 cursor-pointer min-w-0" onClick={onNewSession} id="brand_header_logo">
           <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0EA5E9] via-[#38BDF8] to-[#8B5CF6] flex items-center justify-center text-white shadow-md">
             <span className="text-xl font-black">🎓</span>
           </div>
@@ -152,8 +152,10 @@ export const Header: React.FC<HeaderProps> = ({
           );
         })()}
 
-        {/* Right Actions: Audio Indicator, Gender toggle, Saved, Reset */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Right Actions: Audio Indicator, Gender toggle, Saved, Reset.
+            flex-wrap + min-w-0: on narrow phones this row wraps under the
+            brand instead of forcing the whole page wider than the screen. */}
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 min-w-0">
           {/* Audio Active Badge / Quick Stop */}
           {speechState.isPlaying && (
             <button
@@ -223,7 +225,7 @@ export const Header: React.FC<HeaderProps> = ({
             ) : (
               <Share2 className="w-3.5 h-3.5 text-[#8B5CF6]" />
             )}
-            <span>مشاركة التطبيق</span>
+            <span className="hidden sm:inline">مشاركة التطبيق</span>
           </button>
 
           {/* New Question Button */}

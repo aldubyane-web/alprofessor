@@ -172,6 +172,11 @@ export interface IenScanInfo {
   youtubeUrl?: string;
   /** YouTube video id extracted from youtubeUrl, for the embed player. */
   youtubeVideoId?: string;
+  /**
+   * True when youtubeUrl is a video from the official «عين دروس» channel
+   * itself (as opposed to a best-match third-party upload).
+   */
+  officialVideo?: boolean;
   /** YouTube search URL fallback for this exact lesson. */
   youtubeSearchUrl: string;
 }

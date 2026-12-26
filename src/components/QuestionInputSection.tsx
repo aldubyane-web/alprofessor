@@ -443,8 +443,10 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   // unit / chapter / lesson numbers), never the lesson title — explaining
   // from coordinates alone made the model guess a DIFFERENT lesson. So:
   // 1) show the coordinates recognition immediately, marked as "verifying";
-  // 2) run ONE grounded lookup (25s cap, failure-proof) for the official
-  //    عين title and the official «دروس عين» YouTube video;
+  // 2) run ONE YouTube Data API lookup (~12s cap, failure-proof) for the
+  //    official «عين دروس» video of this lesson — its title also verifies
+  //    the real lesson name when parseable (the earlier Gemini-grounding
+  //    design died on a permanently exhausted grounding quota);
   // 3) explain the FOUND title when verified (coordinates kept as
   //    supporting context); otherwise explain the coordinates exactly as
   //    before, with the recognition line honestly saying coordinates-only.
@@ -469,7 +471,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     );
     setIsIenLookupRunning(true);
 
-    let lookup: { title: string; youtubeUrl: string | null } | null = null;
+    let lookup: { title: string | null; youtubeUrl: string | null; officialChannel?: boolean } | null = null;
     try {
       lookup = await lookupIenLesson({
         scannedUrl,
@@ -477,6 +479,11 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
         subjectName: info.subjectName || fallbackSubjectName,
         gradeLabel: gradeLbl,
         semesterLabel: semLbl,
+        code: info.code,
+        gradeNumber: info.gradeNumber,
+        unit: info.unit,
+        chapter: info.chapter,
+        lesson: info.lesson,
       });
     } catch {
       lookup = null;
@@ -497,6 +504,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       titleVerified: !!lookup?.title,
       youtubeUrl: youtubeVideoId && lookup?.youtubeUrl ? lookup.youtubeUrl : undefined,
       youtubeVideoId: youtubeVideoId || undefined,
+      officialVideo: youtubeVideoId ? !!lookup?.officialChannel : undefined,
       youtubeSearchUrl: buildIenYoutubeSearchUrl({
         title: lookup?.title,
         subjectName: info.subjectName || fallbackSubjectName,
@@ -535,8 +543,9 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     if (!raw) return;
 
     // Saudi «عين» (IEN) lesson QR: the URL carries a structured code, not a
-    // readable lesson name. Resolve the REAL lesson behind it (grounded
-    // lookup of the official عين title + official video) and explain it.
+    // readable lesson name. Resolve the REAL lesson behind it (YouTube
+    // lookup of the official «عين دروس» video + verified title) and
+    // explain it.
     const ien = parseIenLessonCode(raw);
     if (ien) {
       void handleIenScan(raw, ien);
