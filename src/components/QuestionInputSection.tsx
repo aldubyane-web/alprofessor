@@ -31,7 +31,6 @@ import {
   gradeLabelAr,
   semesterLabelAr,
   buildIenVerifiedLine,
-  buildIenUnverifiedLine,
   extractYouTubeVideoId,
   buildIenYoutubeSearchUrl,
   IenLessonInfo,
@@ -448,10 +447,14 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   //    the real lesson name when parseable (the earlier Gemini-grounding
   //    design died on a permanently exhausted grounding quota);
   // 3) explain the FOUND title when verified (coordinates kept as
-  //    supporting context); otherwise explain the coordinates exactly as
-  //    before, with the recognition line honestly saying coordinates-only.
-  // The scanned URL + outcome travel with the submit as `ienScan`, so the
-  // official lesson link and video stay attached to the result board.
+  //    supporting context). When NOT verified, NEVER explain from the
+  //    coordinates — that is exactly what made the model teach the wrong
+  //    lesson. Submit nothing; show the recognized coordinates in a
+  //    persistent notice and ask for a photo of the lesson's first page,
+  //    whose printed title the photo flow reads accurately.
+  // On the verified path the scanned URL + outcome travel with the submit
+  // as `ienScan`, so the official lesson link and video stay attached to
+  // the result board.
   const handleIenScan = async (scannedUrl: string, info: IenLessonInfo) => {
     const fallbackSubjectName = resolveSubjectName(subject);
     const coordinates = composeIenLessonQuery(info, fallbackSubjectName);
@@ -513,26 +516,41 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       }),
     };
 
-    let line: string;
-    let submitText: string;
-    let detectedTitleForMetadata: string;
     if (lookup?.title) {
-      line = buildIenVerifiedLine(lookup.title, info, fallbackSubjectName, extras);
-      // The verified official title IS the lesson name; the decoded
-      // coordinates ride along as supporting context in the request.
-      submitText = `${lookup.title} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
-      detectedTitleForMetadata = lookup.title;
-    } else {
-      line = buildIenUnverifiedLine(info, fallbackSubjectName, extras);
-      submitText = coordinates;
-      detectedTitleForMetadata = coordinates;
+      // Verified path: the verified official title IS the lesson name;
+      // the decoded coordinates ride along as supporting context in the
+      // request.
+      let line = buildIenVerifiedLine(lookup.title, info, fallbackSubjectName, extras);
+      if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
+      const submitText = `${lookup.title} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
+      const metadata = buildIenMetadata(info, lookup.title);
+      setScanSuccess(line);
+      setQuestionText(submitText);
+      handleFormSubmit(undefined, submitText, metadata, ienScan);
+      return;
     }
-    if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
 
-    const metadata = buildIenMetadata(info, detectedTitleForMetadata);
-    setScanSuccess(line);
-    setQuestionText(submitText);
-    handleFormSubmit(undefined, submitText, metadata, ienScan);
+    // Unverified path — NEVER explain from coordinates: the printed code
+    // carries numbers only, and submitting them made the model guess (and
+    // confidently teach) a different lesson. Submit nothing. Show the
+    // recognized coordinates honestly in a persistent notice, pre-apply
+    // the code's stage/grade/subject to the form when they resolve
+    // cleanly (so the follow-up photo explanation uses them), and ask
+    // the student to photograph the lesson's first page — its printed
+    // title is what the photo flow reads accurately.
+    const resolved = buildIenMetadata(info, coordinates);
+    if (resolved) {
+      if (resolved.stage !== stage) onSelectStage(resolved.stage);
+      if (resolved.grade !== grade) onSelectGrade(resolved.grade);
+      if (resolved.subject !== subject && resolved.subject !== activeSubjectId) {
+        onSelectSubject(resolved.subject);
+      }
+    }
+    setScanSuccess(null);
+    setQuestionText('');
+    setScanNotice(
+      `تم التعرّف على كود الكتاب (${coordinates})، لكن ما قدرت أتحقق من عنوان الدرس الرسمي منه — الكود يحمل أرقامًا فقط. عشان أشرح لك الدرس الصحيح بدقة، صوّر أول صفحة من الدرس (عنوان الدرس مطبوع عليها) من أزرار التصوير/الرفع تحت 👇`
+    );
   };
 
   // Barcode / QR scanned from the printed textbook: identify the lesson and
