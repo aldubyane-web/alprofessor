@@ -3,6 +3,6 @@
       "target": {
         "namespace": "android_app",
         "package_name": "com.alzubyani.professor",
-        "sha256_cert_fingerprints": ["6E:6F:4E:07:05:86:4C:26:FD:5F:C7:6F:32:76:29:46:72:4A:CC:55:CF:8A:35:55:73:2F:44:F3:8F:45:27:66"]
+        "sha256_cert_fingerprints": ["6E:6F:4E:07:05:86:4C:26:FD:5F:C7:6F:32:76:29:46:72:4A:CC:55:CF:8A:35:55:73:2F:44:F3:8F:45:27:66", "BA:C6:F5:A3:76:65:BF:AD:39:C6:DC:30:69:07:C5:37:03:5A:3F:15:4E:1B:18:0C:08:C2:AC:72:80:56:E5:FE"]
       }
     }]
