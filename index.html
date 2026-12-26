@@ -34,6 +34,8 @@
     <meta name="application-name" content="البروفيسور المُعلّم" />
     <meta name="apple-mobile-web-app-title" content="البروفيسور المُعلّم" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
 
     <!-- Google Structured Data (JSON-LD) for Rich Search Snippets & Brand Knowledge Graph -->
     <script type="application/ld+json">
@@ -81,6 +83,12 @@
   <body class="bg-[#F0F9FF] text-[#1E3A5F] font-['Tajawal',sans-serif] antialiased selection:bg-[#0EA5E9] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("/sw.js").catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>
-
