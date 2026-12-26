@@ -11,7 +11,11 @@ import {
   CheckCircle2,
   RotateCw,
   Wand2,
+  ScanBarcode,
+  Info,
+  X,
 } from 'lucide-react';
+import { BarcodeScanner } from './BarcodeScanner';
 import { StageKey, ExtractedImageMetadata } from '../types';
 import {
   STAGES_CONFIG,
@@ -21,6 +25,64 @@ import {
 } from '../data/curriculumData';
 import { rotateImage, autoEnhanceImage } from '../utils/imageProcess';
 import { MetadataReviewCard } from './MetadataReviewCard';
+
+// Clean one URL segment / param value into a readable lesson query, or return
+// null when it looks like an opaque id (digits only, long hex, generic word).
+const cleanCodeSegment = (segment: string): string | null => {
+  let s = segment.replace(/\.[a-z0-9]{2,5}$/i, '');
+  s = s.replace(/[-_+]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (s.length < 3) return null;
+  if (!/[\p{L}]/u.test(s)) return null;
+  if (/^[a-f0-9\s]{16,}$/i.test(s)) return null;
+  if (
+    /^(index|default|home|page|view|lesson|lessons|unit|book|books|content|item|details|ar|en|sa|edu)$/i.test(s)
+  ) {
+    return null;
+  }
+  return s;
+};
+
+// Turn a scanned barcode / QR payload into a lesson search query.
+// - Plain readable text → used as-is.
+// - URL → first readable query param (lesson/title/name/...) or path segment.
+// - Opaque payload (bare numbers, unparseable ids) → null.
+const extractLessonQueryFromCode = (raw: string): string | null => {
+  const text = (raw || '').trim();
+  if (!text) return null;
+
+  if (!/^https?:\/\//i.test(text)) {
+    return /[\p{L}]/u.test(text) ? text : null;
+  }
+
+  try {
+    const url = new URL(text);
+    const paramKeys = ['lesson', 'title', 'name', 'q', 'query', 'text', 'search', 'subject', 'unit', 'chapter'];
+    for (const key of paramKeys) {
+      const value = url.searchParams.get(key);
+      if (value) {
+        const cleaned = cleanCodeSegment(value);
+        if (cleaned) return cleaned;
+      }
+    }
+    const segments = url.pathname
+      .split('/')
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      })
+      .filter(Boolean);
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const cleaned = cleanCodeSegment(segments[i]);
+      if (cleaned) return cleaned;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
 
 interface QuestionInputSectionProps {
   stage: StageKey;
@@ -65,6 +127,8 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [isScannerOpen, setIsScannerOpen] = useState<boolean>(false);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
 
@@ -366,6 +430,27 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     handleFormSubmit(undefined, lessonTitle);
   };
 
+  // Barcode / QR scanned from the printed textbook: identify the lesson and
+  // explain it right away through the same submit path as the lesson chips.
+  const handleBarcodeScanned = (rawText: string) => {
+    setIsScannerOpen(false);
+    const raw = (rawText || '').trim();
+    if (!raw) return;
+
+    const lessonQuery = extractLessonQueryFromCode(raw);
+    if (lessonQuery) {
+      setScanNotice(null);
+      setQuestionText(lessonQuery);
+      handleFormSubmit(undefined, lessonQuery);
+    } else {
+      // Code was read but holds no readable lesson name (e.g. an opaque link).
+      setQuestionText(raw);
+      setScanNotice(
+        'تمت قراءة الباركود بنجاح، لكن لم نتمكّن من تحديد اسم الدرس منه تلقائيًا. يمكنك الضغط على «اشرح الدرس»، أو تصوير صفحة الدرس من كتابك ليتعرّف عليها البروفيسور.'
+      );
+    }
+  };
+
   return (
     <div className="bg-white rounded-3xl border border-[#BAE6FD] shadow-sm p-4 sm:p-6 space-y-5 max-w-3xl mx-auto">
       {/* (1) Single compact row: Stage, Grade, Subject */}
@@ -473,6 +558,18 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
             <Upload className="w-3.5 h-3.5" />
             <span>أو اختر صورة من الجهاز</span>
           </button>
+          <div className="pt-1.5">
+            <button
+              type="button"
+              id="btn_scan_barcode"
+              onClick={() => setIsScannerOpen(true)}
+              disabled={isLoading}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl border-2 border-dashed border-[#0EA5E9] bg-[#F0F9FF] hover:bg-[#E0F2FE] text-[#0284C7] text-sm font-black transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+            >
+              <ScanBarcode className="w-5 h-5" />
+              <span>امسح باركود الدرس</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -542,6 +639,24 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
         </div>
       )}
 
+      {/* Notice after a barcode scan that carried no readable lesson name */}
+      {scanNotice && (
+        <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl px-4 py-3 flex items-start gap-2">
+          <Info className="w-4.5 h-4.5 text-[#D97706] shrink-0 mt-0.5" />
+          <p className="flex-1 text-xs sm:text-sm font-bold text-[#92400E] leading-relaxed">
+            {scanNotice}
+          </p>
+          <button
+            type="button"
+            onClick={() => setScanNotice(null)}
+            className="p-1 rounded-lg hover:bg-[#FDE68A]/60 text-[#92400E] cursor-pointer shrink-0"
+            aria-label="إغلاق التنبيه"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* (3) Single text field for lesson name / question */}
       <form onSubmit={handleFormSubmit} className="flex flex-col sm:flex-row gap-2.5">
         <div className="relative flex-1">
@@ -607,6 +722,14 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
             </button>
           ))}
         </div>
+      )}
+
+      {/* Barcode / QR scanner overlay (textbook lesson codes) */}
+      {isScannerOpen && (
+        <BarcodeScanner
+          onResult={handleBarcodeScanned}
+          onClose={() => setIsScannerOpen(false)}
+        />
       )}
     </div>
   );
