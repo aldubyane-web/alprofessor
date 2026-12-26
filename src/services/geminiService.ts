@@ -123,6 +123,24 @@ const ATTEMPT_TIMEOUT_MS = 60_000;
 const BUSY_MESSAGE = "الخدمة مشغولة حاليًا من جهة Google — أعد المحاولة بعد دقيقة";
 const TIMEOUT_MESSAGE = "استغرق الرد من الخدمة وقتًا أطول من المعتاد — تحقق من اتصالك وأعد المحاولة";
 
+/**
+ * Content-integrity guard (أمانة المحتوى) — interpolated into EVERY
+ * student-facing generation prompt in this file.
+ *
+ * Ahmed's directive: this app teaches Qur'an and Islamic studies to
+ * students, so an invented verse, hadith, name, date, or ruling is
+ * تحريف (distortion), not a mere bug. The rule encoded here is
+ * "verified or silent, never fabricate": quote sacred text only when
+ * certain of its exact wording; otherwise explain the general meaning
+ * without attributing a specific text.
+ */
+const CONTENT_INTEGRITY_GUARD = `
+⛔ أمانة المحتوى (إلزامية قطعية — تسبق كل تعليمات أخرى):
+- لا تذكر آية قرآنية أو حديثًا نبويًا إلا بنصّه الصحيح الثابت كما هو في كتاب الطالب أو المصحف/السنة، وإن لم تكن متأكدًا من النص حرفيًا فلا تذكره أبدًا واكتفِ بشرح المعنى العام دون نسبة نصّ محدد.
+- لا تنسب للنبي ﷺ أو لله تعالى قولًا لست متأكدًا منه، ولا تخترع أسماء أو تواريخ أو أحكامًا شرعية؛ عند الشك قل إن هذه النقطة تُراجع في الكتاب المدرسي.
+- التزم بما في الدرس والمنهج السعودي الرسمي، ولا تُدخل معلومات من خارج الدرس على أنها منه.
+`;
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -805,7 +823,7 @@ ${
 المصادر المرجعية التي نُشير إليها للطالب (للشفافية التامة والأمانة العلمية):
 1. «منصة كتبي التعليمية» (www.kottby.net) — رابط المصدر الرسمي للصف والكتاب.
 2. «منصة مكتبتي» — مرجع ثانٍ مذكور بالاسم فقط (لا تكتب أو تخترع أي رابط لموقع مكتبتي أبداً).
-
+${CONTENT_INTEGRITY_GUARD}
 ⚠️ قواعد الصدق والأمانة العلمية (إلزامية قطعية):
 - لا تدّعِ أبداً أن الشرح مجلوب حرفياً من منصة كتبي، ولا تكتب عبارات مثل «جُلب حرفياً» أو «مجلوب نصاً من كتبي» أو «مطابق 100% لمحتوى كتبي».
 - قدّم شرحك بصدق بوصفه «شرح ذكاء اصطناعي متوافق مع المنهج السعودي».
@@ -1143,7 +1161,7 @@ export async function fetchKottbyLesson(params: {
 - رابط المصدر الرسمي للصف/الكتاب في كتبي: ${exactOfficialKottbyUrl}
 ${lessonTitle ? `- عنوان الدرس المطلوب: "${lessonTitle}"` : ""}
 ${customQuestion ? `- مسألة أو تمرين محدد: "${customQuestion}"` : ""}
-
+${CONTENT_INTEGRITY_GUARD}
 ⚠️ شروط الصدق والأمانة العلمية (إلزامية):
 - هذا شرح ذكاء اصطناعي متوافق مع المنهج السعودي؛ لا تدّعِ أبداً أنك جلبت النص حرفياً من موقع كتبي.
 - لا تخترع أو تذكر أي رقم صفحة محدد (اترك pageNumber فارغاً "").
@@ -1172,7 +1190,7 @@ ${customQuestion ? `- مسألة أو تمرين محدد: "${customQuestion}"` 
       preferredModel: "gemini-3.1-flash-lite",
       contents: [{ text: kottbyGatewayPrompt }],
       config: {
-        systemInstruction: `أنت «البروفيسور المُعلّم» تقدّم شرح ذكاء اصطناعي مطوّلاً ومفصّلاً متوافقاً مع المنهج السعودي (وليس ملخصاً مختصراً أبداً). وسّع المراحل الخمس بخطوات فرعية واضحة وقدّم مثالين محلولين كاملين على الأقل وأخطاء شائعة وخلاصة ختامية. التزم بالأمانة العلمية: لا تدّعِ جلب النص حرفياً من كتبي، ولا تخترع أرقام صفحات، ولا تخترع رابطاً لمنصة مكتبتي.`,
+        systemInstruction: `أنت «البروفيسور المُعلّم» تقدّم شرح ذكاء اصطناعي مطوّلاً ومفصّلاً متوافقاً مع المنهج السعودي (وليس ملخصاً مختصراً أبداً). وسّع المراحل الخمس بخطوات فرعية واضحة وقدّم مثالين محلولين كاملين على الأقل وأخطاء شائعة وخلاصة ختامية. التزم بالأمانة العلمية: لا تدّعِ جلب النص حرفياً من كتبي، ولا تخترع أرقام صفحات، ولا تخترع رابطاً لمنصة مكتبتي. والتزم بأمانة المحتوى الديني: لا تذكر آية قرآنية أو حديثًا نبويًا إلا بنصّه الصحيح المتأكد منه حرفيًا، وإن لم تتأكد فاكتفِ بشرح المعنى العام دون نسبة نصّ محدد، ولا تخترع أسماء أو تواريخ أو أحكامًا شرعية.`,
         responseMimeType: "application/json",
         responseSchema: getProfessorResponseSchema(),
       },
@@ -1586,6 +1604,7 @@ Translate and adapt the following Saudi curriculum AI educational explanation in
 Preserve ALL full details, sub-steps, rules, worked examples, common mistakes, and summary without shortening or summarizing anything.
 Ensure clear pedagogical tone, accurate scientific/mathematical terminology, and a lively spoken audio script (audioScript).
 Do not invent any page numbers or claim verbatim fetching from external websites.
+Content integrity (أمانة المحتوى): Qur'anic verses and Prophetic hadiths present in the source data must be reproduced EXACTLY as written there — never paraphrase, "correct", or complete them from memory — and never add any verse, hadith, name, date, or religious ruling that is not already in the source data.
 
 Source Data:
 ${JSON.stringify(explanation, null, 2)}
@@ -1705,7 +1724,7 @@ export async function askProfessor(params: {
 المرحلة: ${stage} — الصف: ${grade} — المادة: ${subject}.
 السياق الكامل للدرس والشرح الحالي المعروض للطالب:
 ${JSON.stringify(contextData || {})}
-
+${CONTENT_INTEGRITY_GUARD}
 قواعد الإجابة في المحادثة الذكية «اسأل البروفيسور»:
 - ابقَ مرتبطاً ارتباطاً مباشراً بالدرس الحالي والسؤال الموضح في السياق أعلاه، وفي إطار المنهج السعودي.
 - أجب ببساطة ودفء وصبر وبأسلوب مشجع مناسب لعمر الطالب، واشرح خطوة بخطوة مع خطوات فرعية واضحة وأمثلة إضافية محلولة إن لزم الأمر.
@@ -1765,7 +1784,7 @@ export async function generateQuiz(params: {
 قم بإنشاء اختبار قصير وتفاعلي مكون من ${count} أسئلة اختيار من متعدد بناءً على موضوع: "${topic || "المفهوم الحالي"}"
 السياق: ${JSON.stringify(context || {})}
 المادة: ${subject} — الصف: ${grade}.
-
+${CONTENT_INTEGRITY_GUARD}
 اجعل الأسئلة متدرجة الصعوبة (سؤال تذكر وفهم، سؤال تطبيق، سؤال تفكير واستنتاج)، مع شرح تفصيلي وواضح لكل إجابة صحيحة يبيّن خطوات الحل ولماذا هي صحيحة. لا تخترع أرقام صفحات.
 `;
 
@@ -1830,7 +1849,7 @@ export async function generateFlashcards(params: {
       preferredModel: "gemini-3.1-flash-lite",
       contents: `أنشئ 4 بطاقات تعليمية ذكية (Flashcards) للمراجعة السريعة لموضوع: ${topic}. السياق: ${JSON.stringify(context || {})}`,
       config: {
-        systemInstruction: "أنت البروفيسور المعلم. أنشئ بطاقات مراجعة تعليمية شاملة ومبسطة متوافقة مع المنهج السعودي، مع شرح واضح في ظهر كل بطاقة ومثال قصير عند الحاجة. لا تخترع أرقام صفحات.",
+        systemInstruction: "أنت البروفيسور المعلم. أنشئ بطاقات مراجعة تعليمية شاملة ومبسطة متوافقة مع المنهج السعودي، مع شرح واضح في ظهر كل بطاقة ومثال قصير عند الحاجة. لا تخترع أرقام صفحات. والتزم بأمانة المحتوى: لا تذكر آية قرآنية أو حديثًا نبويًا إلا بنصّه الصحيح المتأكد منه حرفيًا، وإن لم تتأكد فاكتفِ بالمعنى العام دون نسبة نصّ محدد، ولا تخترع أسماء أو تواريخ أو أحكامًا شرعية.",
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,

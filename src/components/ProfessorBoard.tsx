@@ -1455,6 +1455,13 @@ ${explanation.professorTip}`;
                   </p>
                 </div>
               </div>
+
+              {/* Trust line — أمانة المحتوى: the textbook is always the reference */}
+              <p className="text-center text-[11px] leading-relaxed text-[#64748B] px-2">
+                {isEnglish
+                  ? 'This explanation is a study aid — your textbook and the official Ain platform are always the primary reference.'
+                  : 'هذا الشرح مساعدٌ على الفهم، والمرجع الأول دائمًا كتابك المدرسي ومنصة عين الرسمية.'}
+              </p>
             </div>
           </div>
         )}
