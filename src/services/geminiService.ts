@@ -513,8 +513,11 @@ export async function synthesizeSpeech(params: {
     const ttsPrompt = isEng
       ? "In the voice of a warm, natural teacher, at a calm pace with a friendly encouraging tone, clear articulation and natural pauses at commas and periods, as if explaining to a student sitting in front of you: " +
         speechText
-      : "بأسلوب معلّم سعودي دافئ وطبيعي، ووتيرة هادئة ونبرة ودودة مشجّعة، مع وضوح مخارج الحروف ووقفات طبيعية عند الفواصل والنقاط، وكأنك تشرح لطالب يجلس أمامك: " +
-        speechText;
+      : voiceGender === "female"
+        ? "بأسلوب معلّمة سعودية دافئة وطبيعية، ووتيرة هادئة ونبرة ودودة مشجّعة، مع وضوح مخارج الحروف ووقفات طبيعية عند الفواصل والنقاط، وكأنك تشرحين لطالبة تجلس أمامك: " +
+          speechText
+        : "بأسلوب معلّم سعودي دافئ وطبيعي، ووتيرة هادئة ونبرة ودودة مشجّعة، مع وضوح مخارج الحروف ووقفات طبيعية عند الفواصل والنقاط، وكأنك تشرح لطالب يجلس أمامك: " +
+          speechText;
 
     const response = await ai.models.generateContent({
       model: "gemini-3.1-flash-tts-preview",
