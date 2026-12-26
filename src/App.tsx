@@ -18,6 +18,7 @@ import {
 } from './types';
 import { GRADES_LIST } from './data/curriculumData';
 import { ProfessorSpeaker } from './utils/speech';
+import { startAppUpdateCheck } from './utils/appUpdate';
 import {
   explainLesson,
   fetchKottbyLesson,
@@ -66,6 +67,11 @@ export default function App() {
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState<boolean>(false);
   const [isDedicationModalOpen, setIsDedicationModalOpen] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+
+  // App Update Banner State: the deployed bundle detected as newer than
+  // the one this page is running, and the version the user dismissed.
+  const [pendingUpdate, setPendingUpdate] = useState<string | null>(null);
+  const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null);
 
   // Load Saved Preferences and Explanations on mount
   useEffect(() => {
@@ -135,6 +141,13 @@ export default function App() {
     handleHash();
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
+  }, []);
+
+  // Watch for newer deployed builds while this page stays open. Students
+  // keep the app open for hours, so without this check a fix would never
+  // reach them until they happen to reload on their own.
+  useEffect(() => {
+    return startAppUpdateCheck((newBundle) => setPendingUpdate(newBundle));
   }, []);
 
   // Submit Question or Photo to the Professor
@@ -470,8 +483,35 @@ export default function App() {
 
   const isCurrentSaved = !!currentExplanation && savedExplanations.some((x) => x.id === currentExplanation.id);
 
+  const showUpdateBanner = !!pendingUpdate && pendingUpdate !== dismissedUpdate;
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#F0F9FF] via-[#FFFFFF] to-[#F5F3FF] flex flex-col font-['Tajawal',sans-serif] text-[#1E3A5F]">
+      {/* App Update Banner: a newer build was deployed while this page
+          stayed open. Never auto-reloads — the student taps when ready. */}
+      {showUpdateBanner && (
+        <div className="sticky top-0 z-[100] bg-gradient-to-l from-[#0284C7] to-[#0EA5E9] text-white shadow-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-center gap-3">
+            <p className="text-sm sm:text-base font-bold">✨ وصل تحديث جديد للتطبيق</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="bg-white text-[#0284C7] text-sm font-black px-4 py-1.5 rounded-full shadow-sm hover:bg-sky-50 active:scale-95 transition shrink-0"
+            >
+              تحديث الآن
+            </button>
+            <button
+              type="button"
+              aria-label="إخفاء تنبيه التحديث"
+              onClick={() => setDismissedUpdate(pendingUpdate)}
+              className="text-white/90 hover:text-white text-lg leading-none px-1.5 py-1 rounded-full hover:bg-white/15 transition shrink-0"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Header */}
       <Header
         stage={stage}
