@@ -33,6 +33,52 @@ export async function rotateImage(dataUrl: string, degrees: number = 90): Promis
   });
 }
 
+/**
+ * Downscale a captured/uploaded photo BEFORE it is sent to the AI:
+ * max dimension 1280px, JPEG quality 0.82. Full-resolution phone photos
+ * (multi-MB) made uploads slow on mobile connections and delayed the
+ * model's first response; 1280px keeps textbook text perfectly readable.
+ */
+export async function downscaleImageForUpload(
+  dataUrl: string,
+  maxDim: number = 1280,
+  quality: number = 0.82
+): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        let width = img.width;
+        let height = img.height;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export async function autoEnhanceImage(dataUrl: string): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();

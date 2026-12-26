@@ -1,5 +1,4 @@
 import React, { useState, useRef, useMemo } from 'react';
-import { analyzeImage } from '../services/geminiService';
 import {
   Camera,
   Upload,
@@ -23,8 +22,7 @@ import {
   SUBJECTS_LIST,
   getKottbyLessonsForSelection,
 } from '../data/curriculumData';
-import { rotateImage, autoEnhanceImage } from '../utils/imageProcess';
-import { MetadataReviewCard } from './MetadataReviewCard';
+import { rotateImage, autoEnhanceImage, downscaleImageForUpload } from '../utils/imageProcess';
 
 // Clean one URL segment / param value into a readable lesson query, or return
 // null when it looks like an opaque id (digits only, long hex, generic word).
@@ -121,9 +119,9 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   const [questionText, setQuestionText] = useState<string>('');
   const [isRecording, setIsRecording] = useState<boolean>(false);
 
-  // OCR Metadata state
+  // OCR Metadata state (kept for the manual text flow; the photo flow now
+  // goes straight to the explanation in a single AI call)
   const [extractedMetadata, setExtractedMetadata] = useState<ExtractedImageMetadata | null>(null);
-  const [isAnalyzingImage, setIsAnalyzingImage] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -200,108 +198,31 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     onSelectSubject(newSubjectId);
   };
 
-  // Trigger fast OCR image analysis (student's pre-selection is the primary source of truth)
-  const runImageAnalysis = async (imgData: string) => {
-    setIsAnalyzingImage(true);
-    const selectedSubjectName = resolveSubjectName(activeSubjectId);
-
-    try {
-      const json = await analyzeImage({
-        image: imgData,
-        selectedStage: stage,
-        selectedGrade: grade,
-        selectedSubject: selectedSubjectName,
-        selectedTerm: term,
-        selectedDivision: division,
-      });
-
-      if (json.success && json.data) {
-        const unitNumber = json.data.unitNumber || '';
-        const unitTitle = json.data.unitTitle || '';
-        const bookSeries = json.data.bookSeries || '';
-        const isUnitPrintedClearly = Boolean(json.data.isUnitPrintedClearly && unitNumber);
-        const isBookSeriesPrintedClearly = Boolean(json.data.isBookSeriesPrintedClearly && bookSeries);
-        const bothPrinted = isUnitPrintedClearly && isBookSeriesPrintedClearly;
-        const rawPct = typeof json.data.confidencePercent === 'number' ? json.data.confidencePercent : 70;
-        const safePct = bothPrinted ? Math.min(rawPct, 95) : Math.min(rawPct, 85);
-        const actualTitle = (json.data.detectedTitle || '').trim();
-        const needsConfirmation =
-          Boolean(json.data.needsConfirmation) || !bothPrinted || safePct < 85 || !actualTitle;
-
-        setExtractedMetadata({
-          stage,
-          grade,
-          division: json.data.divisionIdentified || division,
-          subject: selectedSubjectName,
-          term,
-          pageNumber: json.data.pageNumber || '',
-          unitNumber,
-          unitTitle,
-          bookSeries,
-          isUnitPrintedClearly,
-          isBookSeriesPrintedClearly,
-          detectedTitle: actualTitle,
-          extractedQuestion: json.data.extractedQuestion || '',
-          confidence: `${safePct}%`,
-          confidencePercent: safePct,
-          needsConfirmation,
-          confirmationMessage:
-            json.data.confirmationMessage ||
-            (needsConfirmation
-              ? `تعرّف مبدئي على ${grade} — ${selectedSubjectName} — ${term} — يُرجى التأكيد`
-              : `تم تحديد ${grade} — ${selectedSubjectName} — ${term}`),
-          kottbyMatchingEvidence: json.data.kottbyMatchingEvidence,
-          suggestedKtbbyUrl: json.data.suggestedKtbbyUrl,
-          isManuallyEdited: false,
-        });
-
-        if (json.data.extractedQuestion && !questionText) {
-          setQuestionText(json.data.extractedQuestion);
-        }
-      } else {
-        setExtractedMetadata({
-          stage,
-          grade,
-          division,
-          subject: selectedSubjectName,
-          term,
-          detectedTitle: '',
-          confidence: 'غير مؤكدة',
-          confidencePercent: 0,
-          needsConfirmation: true,
-          confirmationMessage: `تعرّف مبدئي على ${grade} — ${selectedSubjectName} — ${term} — يُرجى التأكيد قبل البدء`,
-          isManuallyEdited: false,
-        });
-      }
-    } catch (err: any) {
-      console.warn('Image analysis soft error:', err);
-      setExtractedMetadata({
-        stage,
-        grade,
-        division,
-        subject: selectedSubjectName,
-        term,
-        detectedTitle: '',
-        confidence: 'غير مؤكدة',
-        confidencePercent: 0,
-        needsConfirmation: true,
-        confirmationMessage: `تعرّف مبدئي على ${grade} — ${selectedSubjectName} — ${term} — يُرجى التأكيد قبل البدء`,
-        isManuallyEdited: false,
-      });
-    } finally {
-      setIsAnalyzingImage(false);
-    }
+  // Merged photo flow: the photo goes straight to ONE AI call that both
+  // identifies the lesson from the page and writes the full explanation.
+  // (Previously this ran a separate analyzeImage call, waited for a manual
+  // confirmation card, then made a second full explanation call — two long
+  // sequential waits that felt like endless spinning.)
+  const submitPhotoForExplanation = (imgData: string) => {
+    onSubmit({
+      image: imgData,
+      text: questionText.trim() || undefined,
+      mode: explanationMode,
+      isManualConfirmed: false,
+    });
   };
 
-  // Handle file upload
+  // Handle file upload: downscale first (fast upload + fast model response),
+  // then send the photo straight to the single identify+explain call.
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         const result = event.target?.result as string;
-        setImagePreview(result);
-        runImageAnalysis(result);
+        const downscaled = await downscaleImageForUpload(result);
+        setImagePreview(downscaled);
+        submitPhotoForExplanation(downscaled);
       };
       reader.readAsDataURL(file);
     }
@@ -348,19 +269,35 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     }
   };
 
-  // Snap photo from camera
+  // Snap photo from camera: capture already downscaled (max 1280px, JPEG
+  // 0.82) so it uploads fast, then send it straight to the single
+  // identify+explain call.
   const capturePhoto = () => {
     if (videoRef.current) {
+      const srcW = videoRef.current.videoWidth || 640;
+      const srcH = videoRef.current.videoHeight || 480;
+      const maxDim = 1280;
+      let width = srcW;
+      let height = srcH;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
       const canvas = document.createElement('canvas');
-      canvas.width = videoRef.current.videoWidth || 640;
-      canvas.height = videoRef.current.videoHeight || 480;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        ctx.drawImage(videoRef.current, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
         setImagePreview(dataUrl);
         stopCamera();
-        runImageAnalysis(dataUrl);
+        submitPhotoForExplanation(dataUrl);
       }
     }
   };
@@ -619,22 +556,13 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
             </div>
           </div>
 
-          {isAnalyzingImage ? (
+          {isLoading && (
             <div className="bg-[#F0F9FF] border border-[#BAE6FD] rounded-2xl p-4 text-center space-y-2">
               <div className="w-7 h-7 border-3 border-[#0EA5E9] border-t-transparent rounded-full animate-spin mx-auto"></div>
               <p className="text-xs sm:text-sm font-bold text-[#0F2A43]">
-                جاري تحليل الصفحة...
+                جارٍ قراءة الصورة وتحديد الدرس… والبروفيسور يكتب الشرح الآن بالأسفل
               </p>
             </div>
-          ) : (
-            extractedMetadata && (
-              <MetadataReviewCard
-                metadata={extractedMetadata}
-                onChange={(updated) => setExtractedMetadata(updated)}
-                onConfirm={() => handleFormSubmit()}
-                isLoading={isLoading}
-              />
-            )
           )}
         </div>
       )}

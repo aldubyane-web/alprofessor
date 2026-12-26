@@ -40,6 +40,7 @@ export default function App() {
   // Explanation State
   const [currentExplanation, setCurrentExplanation] = useState<ProfessorExplanation | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [streamPreview, setStreamPreview] = useState<{ title?: string; text: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [explanationMode, setExplanationMode] = useState<string>('comprehensive');
   const [lastRequestPayload, setLastRequestPayload] = useState<{
@@ -145,6 +146,7 @@ export default function App() {
     setLastRequestPayload(payload);
     setExplanationMode(payload.mode || 'comprehensive');
     setIsLoading(true);
+    setStreamPreview(null);
     setErrorMessage(null);
     ProfessorSpeaker.stop();
     setIsSpeaking(false);
@@ -172,6 +174,7 @@ export default function App() {
         unitTitle: payload.metadata?.unitTitle,
         bookSeries: payload.metadata?.bookSeries,
         isManualConfirmed: payload.isManualConfirmed || false,
+        onProgress: (progress) => setStreamPreview(progress),
       });
 
       if (!json.success) {
@@ -225,6 +228,7 @@ export default function App() {
       setErrorMessage(err.message || 'تعذر الاتصال بالبروفيسور. اضغط على زر إعادة المحاولة.');
     } finally {
       setIsLoading(false);
+      setStreamPreview(null);
     }
   };
 
@@ -492,6 +496,34 @@ export default function App() {
           onSubmit={handleExplainRequest}
           isLoading={isLoading}
         />
+
+        {/* Live progress while the Professor writes: staged status first,
+            then the explanation text itself streaming in progressively */}
+        {isLoading && (
+          <div
+            id="explanation_loading_card"
+            className="max-w-3xl mx-auto bg-white border border-[#BAE6FD] rounded-3xl shadow-sm p-5 space-y-3"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-6 h-6 border-[3px] border-[#0EA5E9] border-t-transparent rounded-full animate-spin shrink-0"></div>
+              <p className="text-sm font-black text-[#0F2A43]">
+                {streamPreview?.text
+                  ? 'البروفيسور يكتب الشرح الآن…'
+                  : lastRequestPayload?.image
+                  ? 'جارٍ قراءة الصورة وتحديد الدرس…'
+                  : 'جارٍ تجهيز الشرح…'}
+              </p>
+            </div>
+            {streamPreview?.title && (
+              <h3 className="text-base font-black text-[#0284C7]">{streamPreview.title}</h3>
+            )}
+            {streamPreview?.text && (
+              <p className="text-sm leading-8 text-[#334155] whitespace-pre-wrap">
+                {streamPreview.text}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Error Alert if any */}
         {errorMessage && (

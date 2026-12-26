@@ -106,13 +106,45 @@ function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
-// Resilient multi-model sequence for high demand (503/429) fallback
+// Fast-failover model sequence for high demand (503/429): the primary model
+// plus ONE alternate current Flash model, each attempt with a hard timeout.
+// The previous behaviour (trying every fallback model in sequence with no
+// timeout and no backoff) caused minutes of silent spinning before the user
+// finally saw a "system busy" message.
 const FALLBACK_MODELS = [
   "gemini-3.1-flash-lite",
   "gemini-3.7-flash",
   "gemini-flash-latest",
   "gemini-3.8-flash",
 ];
+
+const ATTEMPT_TIMEOUT_MS = 60_000;
+const BUSY_MESSAGE = "الخدمة مشغولة حاليًا من جهة Google — أعد المحاولة بعد دقيقة";
+const TIMEOUT_MESSAGE = "استغرق الرد من الخدمة وقتًا أطول من المعتاد — تحقق من اتصالك وأعد المحاولة";
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`TIMEOUT:${label}`)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
+
+function isTimeoutError(error: any): boolean {
+  return String(error?.message || "").startsWith("TIMEOUT:");
+}
 
 async function generateContentWithResilience(
   ai: GoogleGenAI,
@@ -124,31 +156,42 @@ async function generateContentWithResilience(
 ) {
   const defaultPreferred = "gemini-3.1-flash-lite";
   const primary = params.preferredModel || defaultPreferred;
-  const modelsToTry = [
-    primary,
-    ...FALLBACK_MODELS.filter((m) => m !== primary),
-  ];
+  const fallback = FALLBACK_MODELS.find((m) => m !== primary);
+  const modelsToTry = fallback ? [primary, fallback] : [primary];
 
   let lastError: any = null;
 
-  for (const model of modelsToTry) {
+  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
+    const model = modelsToTry[attempt];
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: params.contents,
-        config: params.config,
-      });
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: params.config,
+        }),
+        ATTEMPT_TIMEOUT_MS,
+        model
+      );
       return response;
     } catch (err: any) {
       lastError = err;
       const status = err?.status || (err?.message?.includes("503") ? 503 : "error");
-      console.log(`[Gemini Resilience] Model ${model} returned ${status}, automatically switching to next model.`);
-      continue;
+      console.log(
+        `[Gemini Resilience] Model ${model} returned ${status} (attempt ${attempt + 1}/${modelsToTry.length}).`
+      );
+      if (attempt < modelsToTry.length - 1) {
+        // Single quick failover; brief pause only when Google reports overload/quota.
+        if (isServiceBusyError(err)) {
+          await delay(800);
+        }
+        continue;
+      }
     }
   }
 
   console.error("[Gemini Resilience] All models exhausted:", lastError);
-  throw lastError || new Error("جميع نماذج الذكاء الاصطناعي مشغولة مؤقتاً، يرجى إعادة المحاولة.");
+  throw lastError || new Error(BUSY_MESSAGE);
 }
 
 function cleanAndParseJSON(rawText: string): any {
@@ -172,10 +215,15 @@ function cleanAndParseJSON(rawText: string): any {
 function isServiceBusyError(error: any): boolean {
   const msg = String(error?.message || "");
   return (
+    error?.status === 503 ||
+    error?.status === 429 ||
     msg.includes("503") ||
+    msg.includes("429") ||
     msg.includes("UNAVAILABLE") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
     msg.includes("high demand") ||
-    error?.status === 503
+    msg.includes("overloaded") ||
+    msg.includes("quota")
   );
 }
 
@@ -354,47 +402,6 @@ function getProfessorResponseSchema() {
         type: Type.STRING,
         description: "نص القراءة الصوتية التربوية المتقنة بصوت المعلم الفصيح: قراءة عربية فصيحة سليمة، خالية تماماً من الرموز المعقدة أو الأخطاء، مع كتابة الأرقام والمعادلات بعبارات عربية واضحة ومفهومة، وتقسيم الجمل بفواصل ونقاط واضحة لضبط الوقفات والإيقاع المتأني الدافئ، بأسلوب معلم متمكن وودود يشرح السؤال والمفهوم والخطوات والنتيجة.",
       },
-      englishExplanation: {
-        type: Type.OBJECT,
-        properties: {
-          detectedTitle: { type: Type.STRING, description: "Title in English" },
-          subjectIdentified: { type: Type.STRING, description: "Subject in English" },
-          extractedQuestion: { type: Type.STRING, description: "Extracted Question in English" },
-          professorGreeting: { type: Type.STRING, description: "Professor Greeting in English" },
-          conceptDefinition: { type: Type.STRING, description: "1. Comprehensive concept definition in English" },
-          conceptExplanation: { type: Type.STRING, description: "Full expanded teacher explanation in English with clear sub-points and analogies (no short summaries)" },
-          detailedLessonExplanation: { type: Type.STRING, description: "Deep lesson walkthrough in English covering all sub-ideas step by step" },
-          rulesAndFormulas: { type: Type.ARRAY, items: { type: Type.STRING }, description: "2. All rules and formulas in detail with symbol meanings and conditions" },
-          illustrativeExamples: { type: Type.ARRAY, items: illustrativeExampleSchema, description: "4. At least 2 complete worked examples with full step-by-step solutions" },
-          stepByStepSolution: { type: Type.ARRAY, items: stepItemSchema, description: "3. Detailed sequential steps with sub-steps and reasoning" },
-          finalAnswer: { type: Type.STRING, description: "Final Answer in English" },
-          howWeReachedResult: { type: Type.STRING, description: "Detailed reasoning and pathway in English" },
-          realWorldConnection: { type: Type.STRING, description: "Real world Saudi context in English" },
-          commonMistakes: { type: Type.ARRAY, items: { type: Type.STRING }, description: "5. At least 3 common mistakes with explanations on how to avoid them" },
-          lessonSummary: { type: Type.STRING, description: "5. Clear closing summary at the very end after the full explanation" },
-          keyTermsSimplified: { type: Type.ARRAY, items: keyTermSchema },
-          professorTip: { type: Type.STRING, description: "Professor exam tip in English" },
-          practiceQuestion: practiceQuestionSchema,
-          audioScript: { type: Type.STRING, description: "English speech narration script for audio player" },
-        },
-        required: [
-          "detectedTitle",
-          "extractedQuestion",
-          "professorGreeting",
-          "conceptExplanation",
-          "rulesAndFormulas",
-          "illustrativeExamples",
-          "stepByStepSolution",
-          "commonMistakes",
-          "lessonSummary",
-          "finalAnswer",
-          "howWeReachedResult",
-          "professorTip",
-          "practiceQuestion",
-          "audioScript",
-        ],
-        description: "Complete English counterpart of the expanded AI explanation aligned with the Saudi curriculum",
-      },
     },
     required: [
       "detectedTitle",
@@ -533,6 +540,178 @@ export async function synthesizeSpeech(params: {
   }
 }
 
+export interface ExplainStreamProgress {
+  title?: string;
+  text: string;
+}
+
+// Extract the (possibly still partial) value of a string field from streaming
+// JSON text, so the UI can show the explanation while it is being written.
+export function extractPartialJsonStringField(jsonText: string, field: string): string | null {
+  const key = `"${field}"`;
+  const keyIdx = jsonText.indexOf(key);
+  if (keyIdx < 0) return null;
+  const colonIdx = jsonText.indexOf(":", keyIdx + key.length);
+  if (colonIdx < 0) return null;
+  let i = colonIdx + 1;
+  while (i < jsonText.length && /\s/.test(jsonText[i])) i++;
+  if (jsonText[i] !== '"') return null;
+  i++;
+  let out = "";
+  while (i < jsonText.length) {
+    const ch = jsonText[i];
+    if (ch === "\\") {
+      const nxt = jsonText[i + 1];
+      if (nxt === undefined) break;
+      if (nxt === "n") out += "\n";
+      else if (nxt === "t") out += "\t";
+      else if (nxt === "r") out += "\r";
+      else if (nxt === '"') out += '"';
+      else if (nxt === "\\") out += "\\";
+      else if (nxt === "/") out += "/";
+      else if (nxt === "b") out += "\b";
+      else if (nxt === "f") out += "\f";
+      else if (nxt === "u") {
+        const hex = jsonText.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 4;
+        } else {
+          // Incomplete \u escape at the buffer edge — wait for more chunks.
+          return out;
+        }
+      } else {
+        out += nxt;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"') return out;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+export function buildStreamProgress(accumulated: string): ExplainStreamProgress {
+  const title = extractPartialJsonStringField(accumulated, "detectedTitle") || undefined;
+  const definition = extractPartialJsonStringField(accumulated, "conceptDefinition");
+  const explanation =
+    extractPartialJsonStringField(accumulated, "conceptExplanation") ||
+    extractPartialJsonStringField(accumulated, "detailedLessonExplanation");
+  // Definition streams first (schema order), then the main explanation is
+  // appended after it — so the preview text only ever grows.
+  let text = "";
+  if (explanation) {
+    text = definition ? `${definition}\n\n${explanation}` : explanation;
+  } else if (definition) {
+    text = definition;
+  }
+  return { title, text };
+}
+
+const STREAM_FIRST_CHUNK_TIMEOUT_MS = 45_000;
+const STREAM_INACTIVITY_TIMEOUT_MS = 45_000;
+const STREAM_TOTAL_TIMEOUT_MS = 240_000;
+
+// Consume a generateContentStream response, reporting progressive progress.
+// Rejects with a TIMEOUT: error when the first chunk / next chunk / whole
+// stream takes too long, so the UI never spins forever.
+export async function streamGenerateJsonText(
+  ai: GoogleGenAI,
+  request: { contents: any; config?: any; preferredModel?: string },
+  onProgress: (progress: ExplainStreamProgress) => void
+): Promise<string> {
+  const model = request.preferredModel || "gemini-3.1-flash-lite";
+  const stream = await withTimeout(
+    ai.models.generateContentStream({
+      model,
+      contents: request.contents,
+      config: request.config,
+    }),
+    STREAM_FIRST_CHUNK_TIMEOUT_MS,
+    "stream-open"
+  );
+
+  const iterator = (stream as any)[Symbol.asyncIterator]();
+  let accumulated = "";
+  let receivedChunks = 0;
+  const startedAt = Date.now();
+
+  try {
+    for (;;) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > STREAM_TOTAL_TIMEOUT_MS) {
+        throw new Error("TIMEOUT:stream-total");
+      }
+      const waitMs =
+        receivedChunks === 0
+          ? STREAM_FIRST_CHUNK_TIMEOUT_MS
+          : Math.min(STREAM_INACTIVITY_TIMEOUT_MS, STREAM_TOTAL_TIMEOUT_MS - elapsed);
+      const next: any = await withTimeout(iterator.next(), Math.max(waitMs, 1000), "stream-chunk");
+      if (next.done) break;
+      let chunkText = "";
+      try {
+        chunkText = next.value?.text || "";
+      } catch {
+        chunkText = "";
+      }
+      if (chunkText) {
+        accumulated += chunkText;
+        receivedChunks++;
+        onProgress(buildStreamProgress(accumulated));
+      }
+    }
+  } catch (err: any) {
+    if (receivedChunks > 0) {
+      err.__receivedChunks = receivedChunks;
+    }
+    throw err;
+  } finally {
+    try {
+      await iterator.return?.();
+    } catch {
+      /* best effort */
+    }
+  }
+
+  if (!accumulated) {
+    throw new Error("Empty streaming response");
+  }
+  return accumulated;
+}
+
+// Generate the explanation JSON: streamed (with live progress) when a
+// progress callback is supplied, with exactly ONE non-streaming fallback if
+// the stream could not even start. A stream that breaks midway is NOT
+// silently restarted.
+async function generateExplanationJson(
+  ai: GoogleGenAI,
+  request: { contents: any; config?: any },
+  onProgress?: (progress: ExplainStreamProgress) => void
+): Promise<any> {
+  if (onProgress) {
+    try {
+      const raw = await streamGenerateJsonText(ai, request, onProgress);
+      return cleanAndParseJSON(raw);
+    } catch (streamErr: any) {
+      if (streamErr?.__receivedChunks) {
+        throw streamErr;
+      }
+      console.warn(
+        "[Gemini Streaming] Stream could not start; using the single standard fallback:",
+        streamErr?.message
+      );
+    }
+  }
+  const response = await generateContentWithResilience(ai, {
+    preferredModel: "gemini-3.1-flash-lite",
+    contents: request.contents,
+    config: request.config,
+  });
+  return cleanAndParseJSON(response.text || "{}");
+}
+
 // 2. Main Explanation - Analyzes Image/Text and delivers the Professor's structured teaching
 export async function explainLesson(params: {
   image?: string;
@@ -549,6 +728,7 @@ export async function explainLesson(params: {
   unitTitle?: string;
   bookSeries?: string;
   isManualConfirmed?: boolean;
+  onProgress?: (progress: ExplainStreamProgress) => void;
 }) {
   const {
     image,
@@ -659,7 +839,7 @@ ${manualPrioritySection}
 ${modePedagogicalInstruction}
 
 الإخراج المطلوب:
-- شرح ذكاء اصطناعي متوافق مع المنهج السعودي باللغتين العربية والإنجليزية.
+- شرح ذكاء اصطناعي متوافق مع المنهج السعودي باللغة العربية فقط في هذا الرد (تُولّد النسخة الإنجليزية لاحقاً عند طلب الطالب تبديل اللغة، فلا تُرفق أي ترجمة إنجليزية هنا).
 - اترك pageNumber فارغاً "" ما لم يظهر رقم صفحة واضح في صورة مرفوعة من الطالب أو أدخله الطالب.
 - اذكر في verifiedSummary بوضوح أن هذا «شرح ذكاء اصطناعي متوافق مع المنهج السعودي» مع الإشارة إلى منصة كتبي كرابط مصدر رسمي ومنصة مكتبتي بالاسم فقط (دون اختراع أي رابط لها).
 `;
@@ -710,17 +890,18 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 
     contents.push({ text: promptText });
 
-    const response = await generateContentWithResilience(ai, {
-      preferredModel: "gemini-3.1-flash-lite",
-      contents,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: "application/json",
-        responseSchema: getProfessorResponseSchema(),
+    const parsed = await generateExplanationJson(
+      ai,
+      {
+        contents,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: "application/json",
+          responseSchema: getProfessorResponseSchema(),
+        },
       },
-    });
-
-    const parsed = cleanAndParseJSON(response.text || "{}");
+      params.onProgress
+    );
 
     const detectedSubj = resolvedSubject || parsed.subjectIdentified || subject;
     const detectedGrd = grade || parsed.gradeIdentified;
@@ -760,12 +941,15 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
     return { success: true as const, data: parsed };
   } catch (error: any) {
     console.error("Error in explainLesson:", error);
-    const is503 = isServiceBusyError(error);
+    const isBusy = isServiceBusyError(error);
+    const isTimeout = isTimeoutError(error);
     return {
       success: false as const,
-      isServerBusy: is503,
-      error: is503
-        ? "النظام مشغول حالياً نظراً لارتفاع الضغط على خوادم الذكاء الاصطناعي، يرجى المحاولة بعد قليل."
+      isServerBusy: isBusy,
+      error: isTimeout
+        ? TIMEOUT_MESSAGE
+        : isBusy
+        ? BUSY_MESSAGE
         : error?.message || "حدث خطأ أثناء معالجة طلب الشرح مع البروفيسور.",
     };
   }
@@ -868,12 +1052,15 @@ ${customQuestion ? `- مسألة أو تمرين محدد: "${customQuestion}"` 
     };
   } catch (error: any) {
     console.error("Error in fetchKottbyLesson:", error);
-    const is503 = isServiceBusyError(error);
+    const isBusy = isServiceBusyError(error);
+    const isTimeout = isTimeoutError(error);
     return {
       success: false as const,
-      isServerBusy: is503,
-      error: is503
-        ? "خوادم معالجة المحتوى مشغولة حالياً، يرجى المحاولة بعد لحظات."
+      isServerBusy: isBusy,
+      error: isTimeout
+        ? TIMEOUT_MESSAGE
+        : isBusy
+        ? BUSY_MESSAGE
         : error?.message || "حدث خطأ أثناء إعداد شرح الدرس.",
     };
   }
@@ -1220,12 +1407,15 @@ export async function analyzeImage(params: {
     };
   } catch (err: any) {
     console.error("Error in analyzeImage:", err);
-    const is503 = isServiceBusyError(err);
+    const isBusy = isServiceBusyError(err);
+    const isTimeout = isTimeoutError(err);
     return {
       success: false as const,
-      isServerBusy: is503,
-      error: is503
-        ? "النظام مشغول حالياً نظراً لارتفاع الضغط على الخوادم، يرجى المحاولة بعد قليل."
+      isServerBusy: isBusy,
+      error: isTimeout
+        ? TIMEOUT_MESSAGE
+        : isBusy
+        ? BUSY_MESSAGE
         : err?.message || "حدث خطأ أثناء فحص وقراءة الصورة.",
     };
   }
