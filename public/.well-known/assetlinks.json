@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.alzubyani.professor",
+        "sha256_cert_fingerprints": ["6E:6F:4E:07:05:86:4C:26:FD:5F:C7:6F:32:76:29:46:72:4A:CC:55:CF:8A:35:55:73:2F:44:F3:8F:45:27:66"]
+      }
+    }]
