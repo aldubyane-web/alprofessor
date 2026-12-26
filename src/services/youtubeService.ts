@@ -42,7 +42,11 @@ export interface IenYouTubeResult {
    * invented, never taken from a third-party upload.
    */
   title: string | null;
-  /** True only when `title` was extracted from an official video title. */
+  /**
+   * True only when `title` was extracted from an official video title AND
+   * that video title carries a matching unit/lesson coordinate — the only
+   * evidence a coordinate search can offer that the video is THIS lesson.
+   */
   titleVerified: boolean;
 }
 
@@ -116,6 +120,38 @@ export function buildIenYouTubeQueries(ctx: IenYouTubeContext): string[] {
   return [...new Set(queries)].slice(0, MAX_SEARCH_CALLS);
 }
 
+/** True when the normalized title carries «الوحدة N» or «الدرس N» in any spelling. */
+function coordinateHit(
+  normalizedTitle: string,
+  kind: "الوحدة" | "الدرس",
+  n: number,
+  gender: "m" | "f"
+): boolean {
+  const forms = [
+    `${kind} ${arabicOrdinal(n, gender)}`,
+    ...numberVariants(n).map((v) => `${kind} ${v}`),
+  ];
+  return forms.some((f) => normalizedTitle.includes(normalizeArabicForMatch(f)));
+}
+
+/**
+ * True when the video title itself carries a matching unit OR lesson
+ * coordinate. This is the ONLY basis on which a title from a coordinate
+ * search may be called verified: «عين دروس» titles usually omit the
+ * coordinates entirely, so a title picked from a bare coordinate search
+ * (where every official result ties on subject/grade) is just whichever
+ * lesson happened to rank first — NOT this lesson's name.
+ */
+export function hasUnitOrLessonCoordinateHit(
+  item: YouTubeSearchItem,
+  ctx: IenYouTubeContext
+): boolean {
+  const t = normalizeArabicForMatch(item.title);
+  if (ctx.unit != null && coordinateHit(t, "الوحدة", ctx.unit, "f")) return true;
+  if (ctx.lesson != null && coordinateHit(t, "الدرس", ctx.lesson, "m")) return true;
+  return false;
+}
+
 function titleMatchScore(item: YouTubeSearchItem, ctx: IenYouTubeContext): number {
   const t = normalizeArabicForMatch(item.title);
   let score = 0;
@@ -128,14 +164,8 @@ function titleMatchScore(item: YouTubeSearchItem, ctx: IenYouTubeContext): numbe
       if (ordinalWord && t.includes(ordinalWord)) score += 2;
     }
   }
-  if (ctx.unit != null) {
-    const forms = [`الوحدة ${arabicOrdinal(ctx.unit, "f")}`, ...numberVariants(ctx.unit).map((v) => `الوحدة ${v}`)];
-    if (forms.some((f) => t.includes(normalizeArabicForMatch(f)))) score += 2;
-  }
-  if (ctx.lesson != null) {
-    const forms = [`الدرس ${arabicOrdinal(ctx.lesson, "m")}`, ...numberVariants(ctx.lesson).map((v) => `الدرس ${v}`)];
-    if (forms.some((f) => t.includes(normalizeArabicForMatch(f)))) score += 2;
-  }
+  if (ctx.unit != null && coordinateHit(t, "الوحدة", ctx.unit, "f")) score += 2;
+  if (ctx.lesson != null && coordinateHit(t, "الدرس", ctx.lesson, "m")) score += 2;
   if (ctx.chapter != null) {
     const forms = [`الفصل ${arabicOrdinal(ctx.chapter, "m")}`, ...numberVariants(ctx.chapter).map((v) => `الفصل ${v}`)];
     if (forms.some((f) => t.includes(normalizeArabicForMatch(f)))) score += 1;
@@ -268,12 +298,18 @@ function toResult(ranked: RankedVideo, ctx: IenYouTubeContext): IenYouTubeResult
   const title = ranked.official
     ? extractLessonTitleFromVideoTitle(ranked.title, ctx)
     : null;
+  // A title surfaced by a bare coordinate search is verified ONLY when the
+  // video title itself carries a matching unit/lesson coordinate. Without
+  // that hit the extracted title stays an unverified candidate — the
+  // caller must never present it as the lesson's real name (it may be a
+  // different lesson from the same subject/grade that merely ranked first).
+  const titleVerified = !!title && hasUnitOrLessonCoordinateHit(ranked, ctx);
   return {
     youtubeUrl: `https://www.youtube.com/watch?v=${ranked.videoId}`,
     youtubeVideoId: ranked.videoId,
     officialChannel: ranked.official,
     title,
-    titleVerified: !!title,
+    titleVerified,
   };
 }
 
@@ -336,6 +372,104 @@ export async function lookupIenLessonOnYouTube(
 
   cache.set(cacheKey, result);
   return result;
+}
+
+/**
+ * True when the video title's grade segment matches the scanned grade —
+ * the full grade label («الصف الخامس الابتدائي»), its shortened form
+ * («الخامس الابتدائي»), or the bare ordinal word («خامس») as it appears in
+ * titles like «… - خامس ابتدائي». No grade information to check against
+ * means NO match: an unverifiable grade is a failed verification.
+ */
+function titleGradeMatches(
+  rawTitle: string,
+  gradeLabel?: string,
+  gradeNumber?: number | null
+): boolean {
+  const t = normalizeArabicForMatch(rawTitle);
+  if (gradeLabel) {
+    const label = normalizeArabicForMatch(gradeLabel);
+    if (label && t.includes(label)) return true;
+    const shortLabel = label.replace(/^الصف\s+/, "");
+    if (shortLabel && t.includes(shortLabel)) return true;
+  }
+  if (gradeNumber != null) {
+    for (const gender of ["m", "f"] as const) {
+      const ordinalWord = arabicOrdinal(gradeNumber, gender).replace(/^ال/, "");
+      if (ordinalWord && t.includes(ordinalWord)) return true;
+    }
+  }
+  return false;
+}
+
+export interface IenTitleVerification {
+  /** Lesson title extracted from the official video's own title. */
+  title: string;
+  youtubeUrl: string;
+  officialChannel: true;
+}
+
+/**
+ * Verify a PROPOSED lesson title against the official «عين دروس» channel.
+ *
+ * The coordinate search cannot identify a lesson (official titles carry no
+ * unit/chapter/lesson coordinates, so every same-subject/grade lesson
+ * ties). A title, once known, CAN be checked: search YouTube for the title
+ * itself and accept only an official-channel video whose own title both
+ * extracts to the proposed title (equal, or one contains the other, after
+ * normalization) and carries the scanned grade. Anything else — a title
+ * that exists only for other grades, a third-party upload, a near miss —
+ * is rejected. Never throws; null on any failure or when the feature is
+ * off (no API key).
+ */
+export async function verifyIenTitleOnYouTube(
+  proposedTitle: string,
+  gradeLabel?: string,
+  gradeNumber?: number | null,
+  subjectName?: string,
+  deps: IenYouTubeDeps = {}
+): Promise<IenTitleVerification | null> {
+  const apiKey = (deps.apiKey ?? getYouTubeApiKey()).trim();
+  if (!apiKey) return null; // feature off
+  const proposal = (proposedTitle || "").trim();
+  if (!proposal) return null;
+
+  const fetchFn: FetchFn = deps.fetchFn ?? ((url, init) => fetch(url, init));
+  try {
+    const items = await searchYouTube(
+      `${proposal} عين دروس`,
+      apiKey,
+      fetchFn,
+      7_000
+    );
+    if (!items) return null;
+    const proposalNorm = normalizeArabicForMatch(proposal);
+    if (!proposalNorm) return null;
+    for (const item of items) {
+      if (!item.videoId || !isOfficialAinChannel(item.channelTitle)) continue;
+      if (!titleGradeMatches(item.title, gradeLabel, gradeNumber)) continue;
+      const extracted = extractLessonTitleFromVideoTitle(item.title, {
+        code: "",
+        subjectName,
+      });
+      if (!extracted) continue;
+      const extractedNorm = normalizeArabicForMatch(extracted);
+      if (
+        extractedNorm === proposalNorm ||
+        extractedNorm.includes(proposalNorm) ||
+        proposalNorm.includes(extractedNorm)
+      ) {
+        return {
+          title: extracted,
+          youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
+          officialChannel: true,
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** Test/debug helper: forget cached lookups (e.g. after the key appears). */

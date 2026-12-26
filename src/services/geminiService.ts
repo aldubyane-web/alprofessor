@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 import { SUBJECTS_LIST } from "../data/curriculumData";
-import { lookupIenLessonOnYouTube } from "./youtubeService";
+import { lookupIenLessonOnYouTube, verifyIenTitleOnYouTube } from "./youtubeService";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -970,6 +970,51 @@ export interface IenLessonLookupResult {
 }
 
 /**
+ * Ask Gemini — ONE plain call, no grounding — for the exact printed title
+ * of the lesson at the scanned coordinates.
+ *
+ * The answer is ONLY a proposal: a plain model call can be confidently
+ * wrong about a title, so the result is never used until
+ * verifyIenTitleOnYouTube confirms it against the official channel. The
+ * prompt demands {"title": null} unless the model is fully certain.
+ * Any error/timeout → null. Never throws.
+ */
+async function proposeIenLessonTitle(params: {
+  coordinatesText: string;
+  subjectName?: string;
+  gradeLabel?: string;
+  semesterLabel?: string;
+}): Promise<string | null> {
+  try {
+    const ai = getGeminiClient();
+    const lines: string[] = [];
+    if (params.subjectName) lines.push(`المادة: ${params.subjectName}`);
+    if (params.gradeLabel) lines.push(`الصف: ${params.gradeLabel}`);
+    if (params.semesterLabel) lines.push(`الفصل الدراسي: ${params.semesterLabel}`);
+    if (params.coordinatesText) lines.push(`موضع الدرس في الكتاب: ${params.coordinatesText}`);
+    const prompt = `أنت خبير في المناهج والكتب المدرسية السعودية الرسمية (مناهج وزارة التعليم السعودية / منصة عين).
+${lines.join("\n")}
+ما عنوان الدرس المطبوع حرفيًا في الكتاب لهذا الموضع بالضبط؟
+أجب بصيغة JSON فقط على الشكل: {"title": "عنوان الدرس"} أو {"title": null}.
+تنبيه صارم: لا تخمّن أبدًا. إذا لم تكن متأكدًا تمامًا من العنوان الحرفي لهذا الدرس بعينه في هذا الكتاب وهذا الصف وهذا الفصل الدراسي، فأجب {"title": null}.`;
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: "gemini-3.1-flash-lite",
+        contents: prompt,
+        config: { responseMimeType: "application/json", temperature: 0 },
+      }),
+      18_000,
+      "ien-title-proposal"
+    );
+    const parsed = cleanAndParseJSON(response.text || "{}");
+    const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+    return title ? title : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resolve the REAL lesson behind a scanned عين (IEN) QR code.
  *
  * The printed code carries only coordinates (subject / unit / chapter /
@@ -980,14 +1025,26 @@ export interface IenLessonLookupResult {
  * title + video. In production EVERY grounded call on this project's key
  * returns 429 RESOURCE_EXHAUSTED (grounding has its own quota, which is
  * exhausted) while plain calls succeed — the grounded lookup could never
- * work. The source is now the YouTube Data API v3 (see youtubeService):
- * the official «عين دروس» channel's video for the lesson provides both
- * the in-app video and, when its title is parseable, the verified title.
+ * work.
  *
- * Hard contract: ANY failure (no VITE_YOUTUBE_API_KEY configured, API
- * error, timeout, no match) returns null — or a video-only result — and
- * the caller continues with the coordinates-only flow exactly as before.
- * This lookup never throws and never blocks beyond ~12s.
+ * Why not just search YouTube by coordinates: the official «عين دروس»
+ * video titles carry NO unit/chapter/lesson coordinates, so a coordinate
+ * search ties across every lesson of the same subject/grade and the
+ * top-ranked official video is usually a DIFFERENT lesson. Presenting its
+ * title as "verified" would confidently teach the wrong lesson.
+ *
+ * Flow (never returns an unverified title or video):
+ *  1. propose → verify: a plain Gemini call proposes the exact printed
+ *     title (or null when unsure); the proposal is accepted ONLY when an
+ *     official «عين دروس» video's own title matches it AND carries the
+ *     scanned grade (verifyIenTitleOnYouTube).
+ *  2. coordinate search as a last resort, gated on titleVerified — which
+ *     now requires a unit/lesson coordinate hit inside the video title
+ *     itself, something official titles effectively never carry.
+ *  3. otherwise null: the caller keeps the honest coordinates-only flow
+ *     with the عين / YouTube-search buttons.
+ *
+ * Hard contract: never throws; added latency is capped at ~25s.
  */
 export async function lookupIenLesson(params: {
   scannedUrl: string;
@@ -1001,6 +1058,29 @@ export async function lookupIenLesson(params: {
   chapter?: number | null;
   lesson?: number | null;
 }): Promise<IenLessonLookupResult | null> {
+  // 1) Propose a title, then verify it against the official channel.
+  try {
+    const proposed = await proposeIenLessonTitle(params);
+    if (proposed) {
+      const verified = await verifyIenTitleOnYouTube(
+        proposed,
+        params.gradeLabel,
+        params.gradeNumber,
+        params.subjectName
+      );
+      if (verified) {
+        return {
+          title: verified.title,
+          youtubeUrl: verified.youtubeUrl,
+          officialChannel: true,
+        };
+      }
+    }
+  } catch (err: any) {
+    console.warn("[IEN Lookup] Title proposal/verification unavailable:", err?.message);
+  }
+
+  // 2) Coordinate search — pass through ONLY a coordinate-verified title.
   try {
     const yt = await lookupIenLessonOnYouTube({
       code: params.code || params.scannedUrl,
@@ -1011,9 +1091,9 @@ export async function lookupIenLesson(params: {
       chapter: params.chapter,
       lesson: params.lesson,
     });
-    if (!yt) return null;
+    if (!yt || !yt.titleVerified) return null;
     return {
-      title: yt.titleVerified ? yt.title : null,
+      title: yt.title,
       youtubeUrl: yt.youtubeUrl,
       officialChannel: yt.officialChannel,
     };
