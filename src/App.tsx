@@ -21,6 +21,7 @@ import { ProfessorSpeaker } from './utils/speech';
 import { startAppUpdateCheck } from './utils/appUpdate';
 import {
   explainLesson,
+  analyzeImage,
   fetchKottbyLesson,
   generateQuiz,
   generateFlashcards,
@@ -167,12 +168,57 @@ export default function App() {
     ProfessorSpeaker.stop();
     setIsSpeaking(false);
 
-    const activeStage = payload.metadata?.stage || stage;
-    const activeGrade = payload.metadata?.grade || grade;
-    const activeSubject = payload.metadata?.subject || subject;
-    const activeDivision = payload.metadata?.division || 'عام';
-    const activeTerm = payload.metadata?.term || term;
-    const activePage = payload.metadata?.pageNumber;
+    // Photo identification gate: a raw photo (not from a barcode scan or a
+    // manual metadata flow) is first READ on its own — subject, stage, grade,
+    // series, unit and title identified from the page itself, exactly like
+    // the barcode path identifies its lesson. The explanation then runs once,
+    // locked to that single identification, so repeated attempts cannot
+    // scatter across subjects or grades.
+    let effectiveMetadata = payload.metadata;
+    let photoCorrection: { corrected: boolean; note: string } | null = null;
+    if (payload.image && !payload.metadata && !payload.ienScan) {
+      setStreamPreview({ text: 'جارٍ قراءة صفحة الكتاب وتحديد الدرس بدقة...' });
+      try {
+        const idResult = await analyzeImage({
+          image: payload.image,
+          selectedStage: stage,
+          selectedGrade: grade,
+          selectedSubject: subject,
+          selectedTerm: term,
+          selectedDivision: 'عام',
+        });
+        if (idResult.success) {
+          const d = idResult.data;
+          effectiveMetadata = {
+            stage: d.stageIdentified as StageKey,
+            grade: d.gradeIdentified,
+            division: d.divisionIdentified,
+            subject: d.subjectIdentified,
+            term: d.termIdentified,
+            pageNumber: d.pageNumber,
+            unitNumber: d.unitNumber,
+            unitTitle: d.unitTitle,
+            bookSeries: d.bookSeries,
+            isUnitPrintedClearly: d.isUnitPrintedClearly,
+            isBookSeriesPrintedClearly: d.isBookSeriesPrintedClearly,
+            detectedTitle: d.detectedTitle,
+            extractedQuestion: d.extractedQuestion,
+          };
+          if (d.correctedFromPhoto && d.correctionNote) {
+            photoCorrection = { corrected: true, note: d.correctionNote };
+          }
+        }
+      } catch (idErr) {
+        console.warn('Photo identification step failed; continuing with current selections.', idErr);
+      }
+    }
+
+    const activeStage = effectiveMetadata?.stage || stage;
+    const activeGrade = effectiveMetadata?.grade || grade;
+    const activeSubject = effectiveMetadata?.subject || subject;
+    const activeDivision = effectiveMetadata?.division || 'عام';
+    const activeTerm = effectiveMetadata?.term || term;
+    const activePage = effectiveMetadata?.pageNumber;
 
     try {
       const json = await explainLesson({
@@ -186,9 +232,10 @@ export default function App() {
         term: activeTerm,
         division: activeDivision,
         pageNumber: activePage,
-        unitNumber: payload.metadata?.unitNumber,
-        unitTitle: payload.metadata?.unitTitle,
-        bookSeries: payload.metadata?.bookSeries,
+        unitNumber: effectiveMetadata?.unitNumber,
+        unitTitle: effectiveMetadata?.unitTitle,
+        lessonTitleHint: effectiveMetadata?.detectedTitle,
+        bookSeries: effectiveMetadata?.bookSeries,
         isManualConfirmed: payload.isManualConfirmed || false,
         onProgress: (progress) => setStreamPreview(progress),
       });
@@ -197,7 +244,8 @@ export default function App() {
         throw new Error(json.error || 'فشل في الحصول على شرح البروفيسور. يرجى المحاولة مرة أخرى.');
       }
 
-      // Student's pre-selected (or manually confirmed) stage, grade, subject, term are PRIMARY source of truth
+      // The locked identification (photo gate / barcode / manual metadata)
+      // governs this result's stage, grade, subject and term.
       const finalStage: StageKey = activeStage;
       const finalGrade: string = activeGrade;
       const finalSubject: string = activeSubject;
@@ -210,6 +258,10 @@ export default function App() {
 
       const explanationData: ProfessorExplanation = {
         ...json.data,
+        subjectCorrectedFromPhoto:
+          photoCorrection?.corrected || json.data.subjectCorrectedFromPhoto || false,
+        subjectCorrectionNote:
+          photoCorrection?.note || json.data.subjectCorrectionNote || '',
         id: `exp_${Date.now()}`,
         timestamp: Date.now(),
         imagePreview: payload.image,

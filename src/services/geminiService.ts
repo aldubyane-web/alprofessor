@@ -767,6 +767,7 @@ export async function explainLesson(params: {
   pageNumber?: string | number;
   unitNumber?: string;
   unitTitle?: string;
+  lessonTitleHint?: string;
   bookSeries?: string;
   isManualConfirmed?: boolean;
   onProgress?: (progress: ExplainStreamProgress) => void;
@@ -784,6 +785,7 @@ export async function explainLesson(params: {
     pageNumber,
     unitNumber,
     unitTitle,
+    lessonTitleHint,
     bookSeries,
     isManualConfirmed = false,
   } = params;
@@ -823,6 +825,7 @@ export async function explainLesson(params: {
 - لا يغيّر هذا الاستثناء المرحلة أو الصف أو الفصل أو الفرع أبداً؛ يصحّح المادة فقط.
 ${unitNumber ? `- رقم الوحدة المطبوع أعلى الصفحة: ${unitNumber}` : ""}
 ${unitTitle ? `- عنوان الوحدة: ${unitTitle}` : ""}
+${lessonTitleHint ? `- عنوان الدرس كما حُدّد من قراءة صفحة الكتاب نفسها: ${lessonTitleHint} — اشرح هذا الدرس بعينه ولا تنحرف لدرس آخر.` : ""}
 ${safeBookSeries ? `- سلسلة الكتاب المطبوعة والمتوافقة مع المرحلة: ${safeBookSeries}` : ""}
 ${pageNumber ? `- رقم الصفحة: ${pageNumber}` : ""}
 ${isManualConfirmed ? "- قام الطالب بتأكيد ومراجعة البيانات يدوياً." : ""}
@@ -980,7 +983,7 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
     const detectedTtl =
       rawDetectedTtl && !isPlaceholderLessonTitle(rawDetectedTtl)
         ? rawDetectedTtl
-        : unitTitle?.trim() || (unitNumber ? `الوحدة ${unitNumber}` : "الدرس");
+        : lessonTitleHint?.trim() || unitTitle?.trim() || (unitNumber ? `الوحدة ${unitNumber}` : "الدرس");
     const exactOfficialKottbyUrl = resolveOfficialKottbyUrl(detectedGrd, detectedTtl, parsed.extractedQuestion || text);
     const verifiedPageNumber = pageNumber ? String(pageNumber).trim() : (image && parsed.pageNumber ? String(parsed.pageNumber).trim() : "");
 
@@ -1450,16 +1453,22 @@ export async function analyzeImage(params: {
     }
 
     const ocrPrompt = `
-أنت خبير تحليل وقراءة صفحات المنهج السعودي لوزارة التعليم بدقة وأمانة علمية تامة.
+أنت خبير تحليل وقراءة صفحات المنهج السعودي لوزارة التعليم بدقة وأمانة علمية تامة. مهمتك في هذه الخطوة هي التحديد الدقيق للدرس من الصورة نفسها فقط — كأنك تقرأ باركود الكتاب: ما تراه مطبوعاً في الصفحة هو الحقيقة، واختيارات الطالب المسبقة تلميح للمقارنة لا حقيقة مفروضة.
 
-⛔ القواعد الإلزامية القطعية (لا تخالف أياً منها):
-1. المصدر الأساسي للحقيقة هو اختيار الطالب المسبق في التطبيق — ممنوع تجاوزه أو استبداله بتخمين متعارض:
+اختيارات الطالب الحالية (للمقارنة والتنبيه عند التعارض فقط):
    - المرحلة المختارة: ${stageArabicName} (${normalizedStage})
    - الصف المختار: ${selectedGrade}
    - المادة المختارة: ${subjectDisplayName}
    - الفصل الدراسي المختار: ${selectedTerm}
    - المسار/الفرع: ${selectedDivision}
-   يجب إرجاع هذه القيم نفسها تماماً في stageIdentified و gradeIdentified و subjectIdentified و termIdentified.
+
+⛔ القواعد الإلزامية القطعية (لا تخالف أياً منها):
+1. حدّد من محتوى الصفحة نفسها ما يلي وأعده في الحقول المخصصة:
+   - photoSubject: المادة الحقيقية للصفحة مستنتجة من لغة النص ومحتواه وما هو مطبوع عليها (مثلاً صفحة نصوصها إنجليزية بعنوان Food Myths مادتها «اللغة الإنجليزية» مهما كانت المادة المختارة).
+   - photoStage: المرحلة الحقيقية بصيغة elementary أو middle أو high، وتُستنتج أولاً من سلسلة الكتاب المطبوعة: Mega Goal = high (ثانوي)، Super Goal = middle (متوسط)، We Can أو Top Goal = elementary (ابتدائي)، لغتي الجميلة = elementary، لغتي الخالدة = middle، الكفايات اللغوية = high. وثانياً من مستوى المحتوى والصف المطبوع إن ظهر.
+   - أدلة مساندة إلزامية الاعتبار: كتب اللغة الإنجليزية للابتدائي صفحاتها مصوّرة بجمل قصيرة جدًا — صفحة فيها نص قراءة كامل متعدد الفقرات وأسئلة استيعاب True/False ليست ابتدائية أبدًا. ورقم وحدة مرتفع (9 فأعلى) مع نص قراءة متقدم دليل مرحلة ثانوية (كتب Mega Goal تصل وحداتها إلى 10 و11). وعنوان الوحدة معروف في خرائط المنهج السعودي: طابقه مع السلسلة والصف المعروفين له متى أمكن.
+   - photoGrade: الصف الحقيقي إن دلّت عليه الصفحة (اسم السلسلة ورقمها — Mega Goal 2 = الصف الثاني ثانوي، Mega Goal 1 = الأول ثانوي، Mega Goal 3 = الثالث ثانوي — أو صف مطبوع، أو مستوى المحتوى بدلالة قوية). إن لم تدل الصفحة على صف بعينه بدلالة قوية فاتركه فارغاً "" — ممنوع تخمين صف.
+   - لا تُعد قيم الطالب المختارة في هذه الحقول الثلاثة إلا إذا طابقت ما في الصفحة فعلاً.
 
 2. قراءة رقم الوحدة ورقم الصفحة من الصورة المطبوعة:
    - افحص أعلى الصفحة بدقة لقراءة رقم الوحدة المطبوع (مثل: Unit 1، Unit 2، الوحدة الأولى، الفصل الثالث، إلخ) واكتبه في unitNumber وعنوان الوحدة إن ظهر في unitTitle.
@@ -1498,15 +1507,19 @@ export async function analyzeImage(params: {
       preferredModel: "gemini-3.1-flash-lite",
       contents,
       config: {
+        temperature: 0,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            stageIdentified: { type: Type.STRING, description: "يجب أن يطابق مرحلة الطالب المختارة" },
-            gradeIdentified: { type: Type.STRING, description: "يجب أن يطابق صف الطالب المختار" },
+            stageIdentified: { type: Type.STRING, description: "مرحلة الطالب المختارة كما هي (للمقارنة)" },
+            gradeIdentified: { type: Type.STRING, description: "صف الطالب المختار كما هو (للمقارنة)" },
             divisionIdentified: { type: Type.STRING, description: "علمي | أدبي | عام | مسارات" },
-            subjectIdentified: { type: Type.STRING, description: "يجب أن يطابق مادة الطالب المختارة" },
+            subjectIdentified: { type: Type.STRING, description: "مادة الطالب المختارة كما هي (للمقارنة)" },
             termIdentified: { type: Type.STRING, description: "يجب أن يطابق فصل الطالب المختار" },
+            photoSubject: { type: Type.STRING, description: "المادة الحقيقية المستنتجة من محتوى الصفحة نفسها (لغتها ومحتواها والمطبوع عليها)، لا من اختيار الطالب" },
+            photoStage: { type: Type.STRING, description: "المرحلة الحقيقية من سلسلة الكتاب ومحتوى الصفحة: elementary أو middle أو high" },
+            photoGrade: { type: Type.STRING, description: "الصف الحقيقي إن دلّت عليه الصفحة بدلالة قوية (مثل الصف الثاني ثانوي)، وإلا فارغ" },
             unitNumber: { type: Type.STRING, description: "رقم الوحدة المطبوع أعلى الصفحة فقط إن كان ظاهراً (مثل: 1 أو 2 أو الأولى)، وإلا فارغ" },
             unitTitle: { type: Type.STRING, description: "عنوان الوحدة المطبوع إن ظهر بوضوح، وإلا فارغ" },
             bookSeries: { type: Type.STRING, description: "اسم سلسلة الكتاب المطبوع والمتوافق مع المرحلة المختارة فقط، وإلا فارغ" },
@@ -1535,12 +1548,46 @@ export async function analyzeImage(params: {
 
     const parsed = cleanAndParseJSON(response.text || "{}");
 
-    // Rule (1): Student's pre-selected stage, grade, subject, term are PRIMARY source of truth — NEVER override!
-    const finalStage = normalizedStage;
-    const finalGrade = selectedGrade;
-    const finalSubject = subjectDisplayName;
+    // Identification resolution: the PAGE is the evidence — like reading the
+    // book's barcode. Where the page clearly identifies a different subject,
+    // stage or grade than the student's current selection, the page wins for
+    // exactly those fields, and every correction is recorded for a visible
+    // notice (never silent). Fields the page does not identify keep the
+    // student's selection. Term and division always stay the student's.
+    const photoSubject = String(parsed.photoSubject || "").trim();
+    const rawPhotoGrade = String(parsed.photoGrade || "").trim();
+    // Accept a photo-identified grade only when it actually reads as a Saudi
+    // grade name — never a stray digit or fragment the model may emit.
+    const photoGrade = /صف|ثانوي|متوسط|ابتدائي/.test(rawPhotoGrade) ? rawPhotoGrade : "";
+    const rawPhotoStage = String(parsed.photoStage || "").trim().toLowerCase();
+    const photoStage: "elementary" | "middle" | "high" | "" =
+      rawPhotoStage === "elementary" || rawPhotoStage === "middle" || rawPhotoStage === "high"
+        ? rawPhotoStage
+        : "";
+
+    const stageCorrected = Boolean(photoStage && photoStage !== normalizedStage);
+    const gradeCorrected = Boolean(photoGrade && photoGrade !== selectedGrade);
+    const subjectCorrected = Boolean(photoSubject && photoSubject !== subjectDisplayName);
+
+    const finalStage = stageCorrected ? photoStage : normalizedStage;
+    const finalGrade = gradeCorrected ? photoGrade : selectedGrade;
+    const finalSubject = subjectCorrected ? photoSubject : subjectDisplayName;
     const finalTerm = selectedTerm;
     const finalDivision = selectedDivision || parsed.divisionIdentified || "عام";
+
+    const correctedFromPhoto = stageCorrected || gradeCorrected || subjectCorrected;
+    const correctionParts: string[] = [];
+    if (subjectCorrected) correctionParts.push(`المادة من «${subjectDisplayName}» إلى «${photoSubject}»`);
+    if (gradeCorrected) correctionParts.push(`الصف من «${selectedGrade}» إلى «${photoGrade}»`);
+    if (stageCorrected && !gradeCorrected)
+      correctionParts.push(
+        `المرحلة من «${stageArabicName}» إلى «${
+          photoStage === "high" ? "المرحلة الثانوية" : photoStage === "middle" ? "المرحلة المتوسطة" : "المرحلة الابتدائية"
+        }»`
+      );
+    const correctionNote = correctedFromPhoto
+      ? `صحّحنا التحديد من صورة الكتاب نفسها: ${correctionParts.join(" • ")}. إن كان التصحيح غير صحيح عدّل اختيارك وجرّب ثانية.`
+      : "";
 
     // Rule (2): Keep printed unit number, unit title, and page number only if genuinely detected
     const unitNumber = String(parsed.unitNumber || "").trim();
@@ -1587,13 +1634,16 @@ export async function analyzeImage(params: {
     if (unitNumber) detectedParts.push(`الوحدة ${unitNumber}${unitTitle ? `: ${unitTitle}` : ""}`);
     if (pageNumber) detectedParts.push(`صفحة ${pageNumber}`);
 
-    const confirmationMessage = needsConfirmation
+    const baseConfirmationMessage = needsConfirmation
       ? `تعرّف مبدئي على ${finalGrade} — ${finalSubject} — ${finalTerm}${
           detectedParts.length ? ` (${detectedParts.join(" • ")})` : ""
         } — يُرجى التأكيد`
       : `تم تحديد ${finalGrade} — ${finalSubject} — ${finalTerm}${
           detectedParts.length ? ` (${detectedParts.join(" • ")})` : ""
         }`;
+    const confirmationMessage = correctionNote
+      ? `${correctionNote} ${baseConfirmationMessage}`
+      : baseConfirmationMessage;
 
     const finalEvidence =
       sanitizedEvidence ||
@@ -1619,6 +1669,8 @@ export async function analyzeImage(params: {
         confidencePercent,
         needsConfirmation,
         confirmationMessage,
+        correctedFromPhoto,
+        correctionNote,
         kottbyMatchingEvidence: finalEvidence,
         suggestedKtbbyUrl: resolveOfficialKottbyUrl(finalGrade, actualTitle, parsed.extractedQuestion),
       },

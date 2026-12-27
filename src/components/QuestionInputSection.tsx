@@ -215,11 +215,12 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     onSelectSubject(newSubjectId);
   };
 
-  // Merged photo flow: the photo goes straight to ONE AI call that both
-  // identifies the lesson from the page and writes the full explanation.
-  // (Previously this ran a separate analyzeImage call, waited for a manual
-  // confirmation card, then made a second full explanation call — two long
-  // sequential waits that felt like endless spinning.)
+  // Photo flow: the photo is submitted as-is; App first runs the dedicated
+  // identification step (analyzeImage) that reads the lesson from the page
+  // itself — subject, stage, grade, series, unit, title — then runs ONE
+  // explanation locked to that identification. (An earlier merged single
+  // call let one result split across two subjects/grades; exactness of
+  // identification wins over the saved seconds.)
   const submitPhotoForExplanation = (imgData: string) => {
     onSubmit({
       image: imgData,
