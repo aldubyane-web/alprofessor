@@ -419,7 +419,15 @@ function getProfessorResponseSchema() {
       practiceQuestion: practiceQuestionSchema,
       audioScript: {
         type: Type.STRING,
-        description: "نص القراءة الصوتية التربوية المتقنة بصوت المعلم الفصيح: قراءة عربية فصيحة سليمة، خالية تماماً من الرموز المعقدة أو الأخطاء، مع كتابة الأرقام والمعادلات بعبارات عربية واضحة ومفهومة، وتقسيم الجمل بفواصل ونقاط واضحة لضبط الوقفات والإيقاع المتأني الدافئ، بأسلوب معلم متمكن وودود يشرح السؤال والمفهوم والخطوات والنتيجة.",
+        description: "نص القراءة الصوتية التربوية المتقنة بصوت المعلم الفصيح: قراءة عربية فصيحة سليمة، خالية تماماً من الرموز المعقدة أو الأخطاء، مع كتابة الأرقام والمعادلات بعبارات عربية واضحة ومفهومة، وتقسيم الجمل بفواصل ونقاط واضحة لضبط الوقفات والإيقاع المتأني الدافئ، بأسلوب معلم متمكن وودود يشرح السؤال والمفهوم والخطوات والنتيجة. يجب أن يكون النص الصوتي عن الدرس نفسه المشروح في بقية الحقول تماماً — ممنوع أن يدور حول مادة أو درس آخر.",
+      },
+      subjectCorrectedFromPhoto: {
+        type: Type.BOOLEAN,
+        description: "true فقط إذا كان محتوى الصورة أو نص السؤال ينتمي بوضوح تام إلى مادة مختلفة عن المادة التي اختارها الطالب، وتم اتباع المحتوى في المادة. في غير ذلك false.",
+      },
+      subjectCorrectionNote: {
+        type: Type.STRING,
+        description: "عند subjectCorrectedFromPhoto=true: جملة عربية واحدة واضحة تخبر الطالب بالمادة التي اختارها والمادة الصحيحة المستنتجة من محتوى الدرس. وإلا اتركه فارغاً.",
       },
     },
     required: [
@@ -799,13 +807,20 @@ export async function explainLesson(params: {
     const stageTitle = stage === "elementary" ? "المرحلة الابتدائية" : stage === "middle" ? "المرحلة المتوسطة" : "المرحلة الثانوية";
 
     const manualPrioritySection = `
-⚠️ أولوية اختيار الطالب المعتمدة قطعيّاً (المصدر الأساسي للحقيقة):
-المرحلة والصف والمادة التي اختارها الطالب في التطبيق هي المرجع النهائي والأوحد — لا تتجاوزها أبداً بتخمين متعارض من الصورة:
+⚠️ أولوية اختيار الطالب المعتمدة (المصدر الأساسي للحقيقة):
+المرحلة والصف والفرع والفصل التي اختارها الطالب في التطبيق هي المرجع النهائي — لا تتجاوزها أبداً.
+أما المادة ففيها استثناء واحد صارم موضّح أدناه (تصحيح المادة من محتوى الدرس نفسه عند التعارض الواضح):
 - المرحلة الدراسية المعتمدة: ${stageTitle}
 - الصف الدراسي المعتمد: ${grade}
 - الفرع / المسار المعتمد: ${division}
 - المادة الدراسية المعتمدة: ${resolvedSubject}
 - الفصل الدراسي المعتمد: ${term}
+
+⛔ قاعدة وحدة الدرس والمادة (إلزامية قطعية — أمانة المحتوى):
+- ممنوع منعاً باتاً خلط مادتين أو درسين في نتيجة واحدة: كل الحقول — الشرح والمفاهيم والقواعد والأمثلة والنص الصوتي audioScript والعنوان — يجب أن تدور حول درس واحد فقط: الدرس المقدَّم فعلياً في الصورة أو نص السؤال.
+- إن كان محتوى الصورة (أو نص السؤال المكتوب) ينتمي بوضوح تام إلى مادة مختلفة عن «المادة الدراسية المعتمدة» أعلاه (مثال: الصورة صفحة لغة إنجليزية والمادة المختارة دراسات إسلامية، أو السؤال رياضيات والمادة المختارة علوم)، فالمحتوى الظاهر هو الحقيقة واختيار المادة وقع سهواً: اتبع المحتوى في المادة وحدها في كل الحقول بلا استثناء — بما فيها النص الصوتي — وأعد subjectIdentified بالمادة الصحيحة المستنتجة من المحتوى، وضع subjectCorrectedFromPhoto = true، واكتب في subjectCorrectionNote جملة واحدة تخبر الطالب بالمادة التي اختارها وبالمادة الصحيحة التي شُرحت.
+- إن لم يكن انتماء المحتوى لمادة أخرى واضحاً تماماً، التزم بالمادة المعتمدة وضع subjectCorrectedFromPhoto = false واترك subjectCorrectionNote فارغاً.
+- لا يغيّر هذا الاستثناء المرحلة أو الصف أو الفصل أو الفرع أبداً؛ يصحّح المادة فقط.
 ${unitNumber ? `- رقم الوحدة المطبوع أعلى الصفحة: ${unitNumber}` : ""}
 ${unitTitle ? `- عنوان الوحدة: ${unitTitle}` : ""}
 ${safeBookSeries ? `- سلسلة الكتاب المطبوعة والمتوافقة مع المرحلة: ${safeBookSeries}` : ""}
@@ -936,7 +951,30 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
       params.onProgress
     );
 
-    const detectedSubj = resolvedSubject || parsed.subjectIdentified || subject;
+    // Subject authority: the student's selected subject governs UNLESS the
+    // lesson content itself clearly belongs to another subject (e.g. an
+    // English textbook photo with «الدراسات الإسلامية» left selected). In
+    // that case the content wins for the subject alone — in EVERY field —
+    // so a result can never split into two subjects (body from the photo,
+    // narration from the dropdown). The correction is always surfaced.
+    const modelSubject = String(parsed.subjectIdentified || "").trim();
+    const modelSaysCorrected =
+      parsed.subjectCorrectedFromPhoto === true &&
+      modelSubject.length > 1 &&
+      modelSubject !== resolvedSubject;
+    let detectedSubj: string;
+    if (modelSaysCorrected) {
+      detectedSubj = modelSubject;
+      parsed.subjectCorrectedFromPhoto = true;
+      const modelNote = String(parsed.subjectCorrectionNote || "").trim();
+      parsed.subjectCorrectionNote =
+        modelNote ||
+        `تنبيه: المادة المختارة كانت «${resolvedSubject}» لكن محتوى الدرس المقدَّم من مادة «${modelSubject}»، فتم شرح الدرس الظاهر وتصحيح المادة.`;
+    } else {
+      detectedSubj = resolvedSubject || modelSubject || subject;
+      parsed.subjectCorrectedFromPhoto = false;
+      parsed.subjectCorrectionNote = "";
+    }
     const detectedGrd = grade || parsed.gradeIdentified;
     const rawDetectedTtl = String(parsed.detectedTitle || "").trim();
     const detectedTtl =

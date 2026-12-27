@@ -393,6 +393,18 @@ ${explanation.professorTip}`;
           INSIDE the result: one tap to the عين lesson page (with its video),
           the official «دروس عين» video embedded when found, and a YouTube
           search fallback for the exact lesson. */}
+      {/* Subject correction notice — the selected subject conflicted with the
+          lesson content itself, and the content won. Always visible so the
+          student is never silently taught under a wrong subject label. */}
+      {explanation.subjectCorrectedFromPhoto && explanation.subjectCorrectionNote && (
+        <div className="p-4 sm:p-5 bg-[#FFFBEB] border-b border-[#FDE68A] print:hidden">
+          <p className="flex items-start gap-2 text-sm font-bold text-[#92400E] leading-relaxed">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-[#D97706]" />
+            <span>{explanation.subjectCorrectionNote}</span>
+          </p>
+        </div>
+      )}
+
       {explanation.ienScan && (
         <div className="p-4 sm:p-5 bg-[#FFFBEB] border-b border-[#FDE68A] space-y-3 print:hidden">
           <div className="flex flex-wrap items-center gap-2">

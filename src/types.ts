@@ -141,6 +141,8 @@ export interface ExplanationContent {
   professorTip: string;
   practiceQuestion: PracticeQuestion;
   audioScript?: string;
+  subjectCorrectedFromPhoto?: boolean;
+  subjectCorrectionNote?: string;
   ktbbyReference?: KtbbyReference;
   secondarySource?: SecondarySourceReference;
 }
