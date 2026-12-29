@@ -25,6 +25,7 @@ import {
 } from '../data/curriculumData';
 import { rotateImage, autoEnhanceImage, downscaleImageForUpload } from '../utils/imageProcess';
 import {
+  isIenUrl,
   parseIenLessonCode,
   composeIenLessonQuery,
   arabicOrdinal,
@@ -458,12 +459,10 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   // the result board.
   const handleIenScan = async (scannedUrl: string, info: IenLessonInfo) => {
     const fallbackSubjectName = resolveSubjectName(subject);
-    const coordinates = composeIenLessonQuery(info, fallbackSubjectName);
-    const gradeLbl = info.gradeNumber !== null ? gradeLabelAr(info.gradeNumber) : undefined;
-    const semLbl = info.semester !== null ? semesterLabelAr(info.semester) : undefined;
-    const extras: string[] = [];
-    if (gradeLbl) extras.push(gradeLbl);
-    if (semLbl) extras.push(semLbl);
+    const coordinates = composeIenLessonQuery(info);
+    const gradeLbl = gradeLabelAr(info.gradeNumber);
+    const semLbl = semesterLabelAr(info.semester);
+    const extras: string[] = [gradeLbl, semLbl];
     const codeSubjectDiffers =
       info.subjectName !== null &&
       info.subjectAppId !== activeSubjectId &&
@@ -471,7 +470,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
 
     setScanNotice(null);
     setScanSuccess(
-      `تم التعرّف من الباركود: ${coordinates} — جارٍ التحقق من عنوان الدرس الرسمي في منصة عين…`
+      `تم التعرّف من الباركود: ${coordinates} (${gradeLbl}، ${semLbl}) — جارٍ التحقق من عنوان الدرس الرسمي…`
     );
     setIsIenLookupRunning(true);
 
@@ -480,7 +479,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       lookup = await lookupIenLesson({
         scannedUrl,
         coordinatesText: coordinates,
-        subjectName: info.subjectName || fallbackSubjectName,
+        subjectName: info.subjectName || info.subjectCode,
         gradeLabel: gradeLbl,
         semesterLabel: semLbl,
         code: info.code,
@@ -503,7 +502,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     const ienScan: IenScanInfo = {
       scannedUrl,
       code: info.code,
-      subjectName: info.subjectName || undefined,
+      subjectName: info.subjectName || info.subjectCode,
       gradeLabel: gradeLbl,
       semesterLabel: semLbl,
       coordinatesText: coordinates,
@@ -514,19 +513,16 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       officialVideo: youtubeVideoId ? !!lookup?.officialChannel : undefined,
       youtubeSearchUrl: buildIenYoutubeSearchUrl({
         title: verifiedTitle,
-        subjectName: info.subjectName || fallbackSubjectName,
+        subjectName: info.subjectName || info.subjectCode,
         gradeLabel: gradeLbl,
         coordinatesText: coordinates,
       }),
     };
 
     if (verifiedTitle) {
-      // Verified path: the verified official title IS the lesson name;
-      // the decoded coordinates ride along as supporting context in the
-      // request.
-      let line = buildIenVerifiedLine(verifiedTitle, info, fallbackSubjectName, extras);
+      let line = buildIenVerifiedLine(verifiedTitle, info, undefined, extras);
       if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
-      const submitText = `${verifiedTitle} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
+      const submitText = `${verifiedTitle} (${coordinates}، ${gradeLbl}، ${semLbl})`;
       const metadata = buildIenMetadata(info, verifiedTitle);
       setScanSuccess(line);
       setQuestionText(submitText);
@@ -534,26 +530,21 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       return;
     }
 
-    // Unverified path — NEVER explain from coordinates: the printed code
-    // carries numbers only, and submitting them made the model guess (and
-    // confidently teach) a different lesson. Submit nothing. Show the
-    // recognized coordinates honestly in a persistent notice, pre-apply
-    // the code's stage/grade/subject to the form when they resolve
-    // cleanly (so the follow-up photo explanation uses them), and ask
-    // the student to photograph the lesson's first page — its printed
-    // title is what the photo flow reads accurately.
+    // Dual-source verification did not confirm an official title — submit nothing,
+    // keep the exact coordinates decoded from the URL, and request a photo of the
+    // lesson's first page.
     const resolved = buildIenMetadata(info, coordinates);
     if (resolved) {
       if (resolved.stage !== stage) onSelectStage(resolved.stage);
       if (resolved.grade !== grade) onSelectGrade(resolved.grade);
-      if (resolved.subject !== subject && resolved.subject !== activeSubjectId) {
+      if (info.subjectAppId && resolved.subject !== subject && resolved.subject !== activeSubjectId) {
         onSelectSubject(resolved.subject);
       }
     }
     setScanSuccess(null);
     setQuestionText('');
     setScanNotice(
-      `تم التعرّف على كود الكتاب (${coordinates})، لكن ما قدرت أتحقق من عنوان الدرس الرسمي منه — الكود يحمل أرقامًا فقط. عشان أشرح لك الدرس الصحيح بدقة، صوّر أول صفحة من الدرس (عنوان الدرس مطبوع عليها) من أزرار التصوير/الرفع تحت 👇`
+      `تم تحليل رابط عين (${coordinates} — ${gradeLbl}، ${semLbl})، لكن لم يُتحقَّق من عنوان الدرس الرسمي من المصدرين معًا. عشان أشرح لك الدرس الصحيح بدقة، صوّر أول صفحة من الدرس (عنوان الدرس مطبوع عليها) من أزرار التصوير/الرفع تحت 👇`
     );
   };
 
@@ -564,13 +555,21 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     const raw = (rawText || '').trim();
     if (!raw) return;
 
-    // Saudi «عين» (IEN) lesson QR: the URL carries a structured code, not a
-    // readable lesson name. Resolve the REAL lesson behind it (YouTube
-    // lookup of the official «عين دروس» video + verified title) and
-    // explain it.
+    // Saudi «عين» (IEN) lesson QR: parse strictly from the URL positionally.
     const ien = parseIenLessonCode(raw);
     if (ien) {
       void handleIenScan(raw, ien);
+      return;
+    }
+
+    // Explicit parse failure for any ien.edu.sa URL that does not match the
+    // strict pattern — never guess coordinates or fall back to generic parsing.
+    if (isIenUrl(raw)) {
+      setScanSuccess(null);
+      setQuestionText('');
+      setScanNotice(
+        'تعذّر تحليل رابط منصة عين لأن صيغته لا تطابق نمط رمز الدرس المعتمد (K{الصف}-SM{الفصل الدراسي}-{المادة}-CH{الفصل}-L{الدرس}). يرجى تصوير أول صفحة من الدرس (عنوان الدرس مطبوع عليها) من أزرار التصوير/الرفع تحت 👇'
+      );
       return;
     }
 

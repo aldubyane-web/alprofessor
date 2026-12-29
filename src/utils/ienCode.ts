@@ -1,35 +1,36 @@
-// Parser for Saudi «عين» (IEN — ien.edu.sa) lesson QR codes printed in
-// Ministry textbooks. A real code looks like:
+// Strict positional parser for Saudi «عين» (IEN — ien.edu.sa) lesson QR codes.
 //
-//   https://ien.edu.sa/qr/L-GE-PE-K05-SM1-ISLM-U2-CH6-L2
+// Real textbook QR format:
+//   https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH2-L6
 //
-// The code is a dash-separated token string. Tokens are matched by PATTERN,
-// not by fixed position, so variants (missing chapter, extra prefixes, code
-// carried in a query parameter, ...) still parse:
+// Parsing is strictly end-anchored, positional, and case-insensitive:
+//   optional alphabetic prefixes: (?:[A-Za-z]+-)*   (e.g. L-GE-PE-)
+//   K(\d+)        → grade number (K05 = الصف الخامس)
+//   SM(\d+)       → semester (SM1 = الفصل الدراسي الأول)
+//   ([A-Za-z]+)   → subject code (math → MATH = الرياضيات)
+//   CH(\d+)       → chapter number (CH2 = الفصل الثاني)
+//   L(\d+)        → lesson number (L6 = الدرس السادس)
 //
-//   K<1-2 digits>  → grade number (K05 = الصف الخامس)
-//   SM<digit>      → semester (SM1 = الفصل الدراسي الأول)
-//   U<digits>      → unit number
-//   CH<digits>     → chapter number
-//   L<digits>      → lesson number (the string also STARTS with a bare "L-"
-//                    prefix token — that one has no digits and is ignored)
-//   <subject code> → the alphabetic token just before the U-token, or any
-//                    token found in the subject map below.
+// Why positional (never token-scoring): prefix tokens such as `PE` in
+// `L-GE-PE-` collide with real subject codes (`PE` = التربية البدنية), so
+// scanning for the first known token misidentifies the subject and drops the
+// real subject after `SM1`.
 
 export interface IenLessonInfo {
-  /** The dash-separated code as found in the URL. */
+  /** The full matched code normalized to uppercase. */
   code: string;
-  /** Raw subject token (e.g. "ISLM"), or null when the code carries none. */
-  subjectCode: string | null;
-  /** Arabic subject name from the map, or null for unknown/absent codes. */
+  /** Raw subject token normalized to uppercase (e.g. "MATH", or unknown "XYZZ"). */
+  subjectCode: string;
+  /** Arabic subject name from SUBJECT_MAP, or null when the code is not in the map. */
   subjectName: string | null;
   /** Matching id in the app's SUBJECTS_LIST, when one is confidently known. */
   subjectAppId: string | null;
-  gradeNumber: number | null;
-  semester: number | null;
+  gradeNumber: number;
+  semester: number;
+  /** Always null for the strict K-SM-SUBJECT-CH-L pattern. */
   unit: number | null;
-  chapter: number | null;
-  lesson: number | null;
+  chapter: number;
+  lesson: number;
 }
 
 interface SubjectEntry {
@@ -37,35 +38,22 @@ interface SubjectEntry {
   appId: string | null;
 }
 
-const SUBJECT_MAP: Record<string, SubjectEntry> = {
-  ISLM: { name: 'الدراسات الإسلامية', appId: 'islamic' },
-  ISLAM: { name: 'الدراسات الإسلامية', appId: 'islamic' },
-  ISL: { name: 'الدراسات الإسلامية', appId: 'islamic' },
-  // The app has no standalone Quran subject; it lives under الدراسات الإسلامية.
-  QUR: { name: 'القرآن الكريم', appId: 'islamic' },
-  QURN: { name: 'القرآن الكريم', appId: 'islamic' },
-  QURAN: { name: 'القرآن الكريم', appId: 'islamic' },
-  ARB: { name: 'لغتي (اللغة العربية)', appId: 'arabic' },
-  ARAB: { name: 'لغتي (اللغة العربية)', appId: 'arabic' },
-  LGH: { name: 'لغتي (اللغة العربية)', appId: 'arabic' },
-  LOGH: { name: 'لغتي (اللغة العربية)', appId: 'arabic' },
+export const SUBJECT_MAP: Record<string, SubjectEntry> = {
   MATH: { name: 'الرياضيات', appId: 'math' },
-  MTH: { name: 'الرياضيات', appId: 'math' },
-  SCI: { name: 'العلوم', appId: 'science' },
-  ENG: { name: 'اللغة الإنجليزية', appId: 'english' },
+  BLNG: { name: 'لغتي', appId: 'arabic' },
+  ISLM: { name: 'الدراسات الإسلامية', appId: 'islamic' },
+  SCIN: { name: 'العلوم', appId: 'science' },
+  ENGL: { name: 'اللغة الإنجليزية', appId: 'english' },
+  QURN: { name: 'القرآن الكريم', appId: 'islamic' },
+  HDTH: { name: 'الحديث', appId: 'islamic' },
+  FQEH: { name: 'الفقه', appId: 'islamic' },
+  TWHD: { name: 'التوحيد', appId: 'islamic' },
   SOC: { name: 'الدراسات الاجتماعية', appId: 'social' },
-  COMP: { name: 'الحاسب وتقنية المعلومات', appId: 'digital_skills' },
-  ICT: { name: 'الحاسب وتقنية المعلومات', appId: 'digital_skills' },
-  PHY: { name: 'الفيزياء', appId: 'physics' },
-  CHEM: { name: 'الكيمياء', appId: 'chemistry' },
-  BIO: { name: 'الأحياء', appId: 'biology' },
-  FAM: { name: 'المهارات الحياتية والأسرية', appId: null },
   ART: { name: 'التربية الفنية', appId: null },
+  PE: { name: 'التربية البدنية', appId: null },
+  FML: { name: 'التربية الأسرية', appId: null },
+  DIG: { name: 'المهارات الرقمية', appId: 'digital_skills' },
 };
-
-// Tokens that appear in IEN codes but are NOT subjects (program/track codes
-// and structural prefixes) — never mistake one of these for a subject.
-const NON_SUBJECT_TOKENS = new Set(['L', 'GE', 'PE', 'SA', 'QR', 'IEN', 'EDU']);
 
 const ORDINALS_MASCULINE = [
   'الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس',
@@ -97,132 +85,84 @@ export const gradeLabelAr = (gradeNumber: number): string =>
 export const semesterLabelAr = (semester: number): string =>
   `الفصل الدراسي ${arabicOrdinal(semester, 'm')}`;
 
-const GRADE_TOKEN = /^K(\d{1,2})$/;
-const SEMESTER_TOKEN = /^SM(\d)$/;
-const UNIT_TOKEN = /^U(\d+)$/;
-const CHAPTER_TOKEN = /^CH(\d+)$/;
-const LESSON_TOKEN = /^L(\d+)$/;
+/**
+ * Strict end-anchored, case-insensitive pattern for IEN lesson QR URLs:
+ *   ^(?:https?://)?ien\.edu\.sa/qr/(?:[A-Za-z]+-)*K(\d+)-SM(\d+)-([A-Za-z]+)-CH(\d+)-L(\d+)$
+ */
+export const IEN_STRICT_URL_RE =
+  /^(?:https?:\/\/)?ien\.edu\.sa\/qr\/((?:[A-Za-z]+-)*K(\d+)-SM(\d+)-([A-Za-z]+)-CH(\d+)-L(\d+))$/i;
 
-const isClassifiedToken = (token: string): boolean =>
-  GRADE_TOKEN.test(token) ||
-  SEMESTER_TOKEN.test(token) ||
-  UNIT_TOKEN.test(token) ||
-  CHAPTER_TOKEN.test(token) ||
-  LESSON_TOKEN.test(token);
+/** True when the raw scanned string points to the ien.edu.sa domain. */
+export const isIenUrl = (raw: string): boolean => {
+  const text = (raw || '').trim();
+  if (!text) return false;
+  if (/^(?:https?:\/\/)?(?:[A-Za-z0-9-]+\.)?ien\.edu\.sa(?:\/|$|\?|#)/i.test(text)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(text);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'ien.edu.sa' || host.endsWith('.ien.edu.sa');
+  } catch {
+    return false;
+  }
+};
 
 /**
- * Parse a scanned payload as an IEN lesson code. Returns null when the
- * payload is not an ien.edu.sa URL carrying a recognizable lesson code —
- * callers then fall back to the generic barcode handling.
+ * Parse a scanned payload strictly as an IEN lesson QR URL.
+ * Returns null when the payload does not match IEN_STRICT_URL_RE exactly —
+ * callers must surface an explicit parse failure for ien.edu.sa URLs instead
+ * of guessing coordinates or falling back to generic URL parsing.
  */
 export const parseIenLessonCode = (raw: string): IenLessonInfo | null => {
   const text = (raw || '').trim();
   if (!text) return null;
 
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
+  const match = IEN_STRICT_URL_RE.exec(text);
+  if (!match) return null;
+
+  const code = match[1].toUpperCase();
+  const gradeNumber = parseInt(match[2], 10);
+  const semester = parseInt(match[3], 10);
+  const subjectCode = match[4].toUpperCase();
+  const chapter = parseInt(match[5], 10);
+  const lesson = parseInt(match[6], 10);
+
+  if (
+    !Number.isFinite(gradeNumber) || gradeNumber <= 0 ||
+    !Number.isFinite(semester) || semester <= 0 ||
+    !Number.isFinite(chapter) || chapter <= 0 ||
+    !Number.isFinite(lesson) || lesson <= 0
+  ) {
     return null;
   }
-  const host = url.hostname.toLowerCase();
-  if (host !== 'ien.edu.sa' && !host.endsWith('.ien.edu.sa')) return null;
 
-  let haystack = `${url.pathname} ${url.search}`;
-  try {
-    haystack = decodeURIComponent(haystack);
-  } catch {
-    /* keep the raw haystack */
-  }
+  const mapped = SUBJECT_MAP[subjectCode];
 
-  // Candidate dash-separated token strings; keep the one that classifies
-  // the most lesson tokens (the real code beats incidental URL fragments).
-  const candidates = haystack.match(/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g) || [];
-  let best: { code: string; tokens: string[]; score: number } | null = null;
-  for (const candidate of candidates) {
-    const tokens = candidate.split('-').map((t) => t.toUpperCase());
-    let score = 0;
-    for (const token of tokens) {
-      if (
-        GRADE_TOKEN.test(token) ||
-        SEMESTER_TOKEN.test(token) ||
-        UNIT_TOKEN.test(token) ||
-        CHAPTER_TOKEN.test(token) ||
-        LESSON_TOKEN.test(token) ||
-        SUBJECT_MAP[token]
-      ) {
-        score++;
-      }
-    }
-    if (!best || score > best.score) best = { code: candidate, tokens, score };
-  }
-  if (!best || best.score === 0) return null;
-
-  const info: IenLessonInfo = {
-    code: best.code,
-    subjectCode: null,
-    subjectName: null,
-    subjectAppId: null,
-    gradeNumber: null,
-    semester: null,
+  return {
+    code,
+    subjectCode,
+    subjectName: mapped ? mapped.name : null,
+    subjectAppId: mapped ? mapped.appId : null,
+    gradeNumber,
+    semester,
     unit: null,
-    chapter: null,
-    lesson: null,
+    chapter,
+    lesson,
   };
-
-  let unitIndex = -1;
-  best.tokens.forEach((token, idx) => {
-    let m: RegExpMatchArray | null;
-    if ((m = token.match(GRADE_TOKEN))) info.gradeNumber = parseInt(m[1], 10);
-    else if ((m = token.match(SEMESTER_TOKEN))) info.semester = parseInt(m[1], 10);
-    else if ((m = token.match(UNIT_TOKEN))) {
-      info.unit = parseInt(m[1], 10);
-      unitIndex = idx;
-    } else if ((m = token.match(CHAPTER_TOKEN))) info.chapter = parseInt(m[1], 10);
-    else if ((m = token.match(LESSON_TOKEN))) info.lesson = parseInt(m[1], 10);
-  });
-
-  // A lesson code must locate a lesson: at least one of unit/chapter/lesson.
-  if (info.unit === null && info.chapter === null && info.lesson === null) {
-    return null;
-  }
-
-  // Subject: a known code anywhere wins; otherwise the plain alphabetic
-  // token immediately before the U-token (when it isn't a structural code).
-  const knownToken = best.tokens.find((t) => SUBJECT_MAP[t]);
-  if (knownToken) {
-    info.subjectCode = knownToken;
-  } else if (unitIndex > 0) {
-    const before = best.tokens[unitIndex - 1];
-    if (
-      /^[A-Z]{2,}$/.test(before) &&
-      !isClassifiedToken(before) &&
-      !NON_SUBJECT_TOKENS.has(before)
-    ) {
-      info.subjectCode = before;
-    }
-  }
-  if (info.subjectCode && SUBJECT_MAP[info.subjectCode]) {
-    info.subjectName = SUBJECT_MAP[info.subjectCode].name;
-    info.subjectAppId = SUBJECT_MAP[info.subjectCode].appId;
-  }
-
-  return info;
 };
 
 /**
- * Compose the Arabic lesson query for a parsed IEN code, e.g.
- * «الدراسات الإسلامية — الوحدة الثانية، الفصل السادس، الدرس الثاني».
- * When the code's subject is unknown, the student's already-selected
- * subject (fallbackSubjectName) leads the query instead; with neither, the
- * raw subject token is used so no information is silently dropped.
+ * Compose the Arabic lesson coordinates strictly from the parsed URL itself,
+ * e.g. «الرياضيات — الفصل الثاني، الدرس السادس».
+ * Unknown subject codes outside SUBJECT_MAP are displayed verbatim (their raw
+ * uppercase code) and NEVER replaced with a guessed or fallback subject name.
  */
 export const composeIenLessonQuery = (
   info: IenLessonInfo,
-  fallbackSubjectName?: string
+  _fallbackSubjectName?: string
 ): string => {
-  const subjectPart =
-    info.subjectName || fallbackSubjectName || info.subjectCode || '';
+  const subjectPart = info.subjectName || info.subjectCode || '';
 
   const numbers: string[] = [];
   if (info.unit !== null) numbers.push(`الوحدة ${arabicOrdinal(info.unit, 'f')}`);
@@ -237,9 +177,9 @@ export const composeIenLessonQuery = (
 /** Split a composed coordinates line into its subject and numbers parts. */
 export const ienRecognitionParts = (
   info: IenLessonInfo,
-  fallbackSubjectName?: string
+  _fallbackSubjectName?: string
 ): { coordinates: string; subjectPart: string; numbersPart: string } => {
-  const coordinates = composeIenLessonQuery(info, fallbackSubjectName);
+  const coordinates = composeIenLessonQuery(info);
   const idx = coordinates.indexOf(' — ');
   if (idx >= 0) {
     return {
@@ -252,17 +192,15 @@ export const ienRecognitionParts = (
 };
 
 /**
- * Recognition line when the grounded lookup verified the official عين
- * title: «تم التعرّف من الباركود: فضل بناء المساجد — الدراسات الإسلامية،
- * الوحدة الثانية، الفصل السادس، الدرس الثاني».
+ * Recognition line when BOTH sources verified the official عين title.
  */
 export const buildIenVerifiedLine = (
   title: string,
   info: IenLessonInfo,
-  fallbackSubjectName?: string,
+  _fallbackSubjectName?: string,
   extras?: string[]
 ): string => {
-  const { subjectPart, numbersPart } = ienRecognitionParts(info, fallbackSubjectName);
+  const { subjectPart, numbersPart } = ienRecognitionParts(info);
   const core = [subjectPart, numbersPart].filter(Boolean).join('، ');
   let line = core
     ? `تم التعرّف من الباركود: ${title} — ${core}`
@@ -272,21 +210,108 @@ export const buildIenVerifiedLine = (
 };
 
 /**
- * Recognition line when NO official title could be verified. It must say
- * plainly that the lesson was identified from the printed code's
- * coordinates only — never present a coordinates guess as a verified title.
+ * Recognition line when the URL parsed cleanly but dual-source verification
+ * could not confirm the official lesson title.
  */
 export const buildIenUnverifiedLine = (
   info: IenLessonInfo,
-  fallbackSubjectName?: string,
+  _fallbackSubjectName?: string,
   extras?: string[]
 ): string => {
-  const { coordinates } = ienRecognitionParts(info, fallbackSubjectName);
+  const { coordinates } = ienRecognitionParts(info);
   let line = `تم التعرّف من الباركود: ${coordinates}`;
   if (extras && extras.length > 0) line += ` (${extras.join('، ')})`;
-  line +=
-    ' — حُدّد الدرس من إحداثيات الكود في الكتاب فقط، ولم يُتحقَّق من عنوانه الرسمي في منصة عين';
+  line += ' — لم يُتحقَّق من عنوان الدرس الرسمي من المصدرين معًا';
   return line;
+};
+
+/** Normalize Arabic lesson title text for strict dual-source comparison. */
+const normalizeTitleForAgreement = (text: string): string =>
+  (text || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/ـ/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/[«»"'`()[\]{}.,،:؛?!؟\-–—|｜/\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+export interface DualSourceAgreementInput {
+  ienTitle: string | null | undefined;
+  ienSourceFromIenDomain: boolean;
+  youtubeTitle: string | null | undefined;
+  youtubeOfficialChannel: boolean;
+  youtubeMatchesSubject: boolean;
+  youtubeMatchesGrade: boolean;
+  youtubeHasConflictingCoords?: boolean;
+}
+
+export interface DualSourceAgreementResult {
+  agreed: boolean;
+  officialTitle: string | null;
+  reason:
+    | 'agreed'
+    | 'missing_ien_title'
+    | 'invalid_ien_source'
+    | 'missing_youtube_title'
+    | 'not_official_youtube_channel'
+    | 'youtube_subject_mismatch'
+    | 'youtube_grade_mismatch'
+    | 'youtube_coordinate_conflict'
+    | 'title_mismatch';
+}
+
+/**
+ * Pure dual-source verification rule:
+ * An official title is accepted ONLY when:
+ *  1. Source A extracted a non-empty title from an official `ien.edu.sa` page.
+ *  2. Source B found an official «عين دروس» YouTube video matching the subject
+ *     and grade with zero conflicting unit/chapter/lesson coordinates.
+ *  3. Both titles agree after normalization.
+ * Any missing source or mismatch rejects the title.
+ */
+export const verifyDualSourceAgreement = (
+  input: DualSourceAgreementInput
+): DualSourceAgreementResult => {
+  const ienTitle = (input.ienTitle || '').trim();
+  if (!ienTitle) {
+    return { agreed: false, officialTitle: null, reason: 'missing_ien_title' };
+  }
+  if (!input.ienSourceFromIenDomain) {
+    return { agreed: false, officialTitle: null, reason: 'invalid_ien_source' };
+  }
+  const youtubeTitle = (input.youtubeTitle || '').trim();
+  if (!youtubeTitle) {
+    return { agreed: false, officialTitle: null, reason: 'missing_youtube_title' };
+  }
+  if (!input.youtubeOfficialChannel) {
+    return { agreed: false, officialTitle: null, reason: 'not_official_youtube_channel' };
+  }
+  if (!input.youtubeMatchesSubject) {
+    return { agreed: false, officialTitle: null, reason: 'youtube_subject_mismatch' };
+  }
+  if (!input.youtubeMatchesGrade) {
+    return { agreed: false, officialTitle: null, reason: 'youtube_grade_mismatch' };
+  }
+  if (input.youtubeHasConflictingCoords) {
+    return { agreed: false, officialTitle: null, reason: 'youtube_coordinate_conflict' };
+  }
+
+  const ienNorm = normalizeTitleForAgreement(ienTitle);
+  const ytNorm = normalizeTitleForAgreement(youtubeTitle);
+  if (
+    ienNorm.length < 3 ||
+    ytNorm.length < 3 ||
+    !(ienNorm === ytNorm || ienNorm.includes(ytNorm) || ytNorm.includes(ienNorm))
+  ) {
+    return { agreed: false, officialTitle: null, reason: 'title_mismatch' };
+  }
+
+  return {
+    agreed: true,
+    officialTitle: ienTitle,
+    reason: 'agreed',
+  };
 };
 
 /** Extract the video id from a YouTube watch / share / embed / shorts URL. */
@@ -321,7 +346,7 @@ export const extractYouTubeVideoId = (url?: string | null): string | null => {
 /**
  * YouTube search URL for an IEN lesson on the official «دروس عين» channel.
  * Uses the verified official title when known; otherwise the decoded
- * coordinates (subject + grade + unit/chapter/lesson).
+ * coordinates from the scanned URL.
  */
 export const buildIenYoutubeSearchUrl = (parts: {
   title?: string | null;

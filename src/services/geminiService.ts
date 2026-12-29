@@ -1,7 +1,8 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 import { SUBJECTS_LIST } from "../data/curriculumData";
-import { lookupIenLessonOnYouTube } from "./youtubeService";
+import { verifyIenTitleOnYouTube } from "./youtubeService";
+import { isIenUrl, verifyDualSourceAgreement } from "../utils/ienCode";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -1041,40 +1042,90 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 export interface IenLessonLookupResult {
   /**
    * Verified official lesson title, or null. A title is ONLY ever returned
-   * when it was extracted from an official «عين دروس» video whose own title
-   * explicitly matches subject + grade + ALL decoded coordinates (unit,
-   * chapter, lesson) with zero conflicting numbers — never a model guess.
+   * when BOTH independent sources agree:
+   *  (a) Gemini with Google Search grounding extracting the lesson title from
+   *      the exact `ien.edu.sa` page URL (confirmed in groundingChunks).
+   *  (b) Official «عين دروس» YouTube channel video matching the extracted title,
+   *      subject, and grade with zero conflicting coordinates.
    */
   title: string | null;
-  /** True only when the title and video strictly matched the scanned code's coordinates. */
+  /** True only when both independent sources agreed strictly. */
   titleVerified: boolean;
-  /** YouTube watch URL of the lesson video, or null when none was verified. */
+  /** YouTube watch URL of the verified official «عين دروس» video. */
   youtubeUrl: string | null;
-  /** True when youtubeUrl is a video from the official «عين دروس» channel. */
+  /** True when youtubeUrl is from the official «عين دروس» channel. */
   officialChannel: boolean;
 }
 
 /**
- * Resolve the REAL lesson behind a scanned عين (IEN) QR code.
+ * Source (A): Extract the lesson title strictly from the scanned `ien.edu.sa`
+ * page itself via Gemini + Google Search grounding using the exact scanned URL.
+ * Never guesses from numeric coordinates; requires an `ien.edu.sa` URL inside
+ * `groundingMetadata.groundingChunks`.
+ */
+async function lookupIenTitleFromGroundedPage(
+  scannedUrl: string
+): Promise<{ title: string; sourceFromIenDomain: boolean } | null> {
+  if (!isIenUrl(scannedUrl)) return null;
+  try {
+    const ai = getGeminiClient();
+    const prompt = `ابحث باستخدام بحث Google عن رابط صفحة الدرس الرسمي التالي في منصة عين السعودية بالضبط:
+${scannedUrl}
+
+المطلوب: استخرج عنوان الدرس المطبوع في صفحة عين لهذا الرابط نفسه فقط.
+أجب بصيغة JSON فقط بدون أي نص إضافي:
+{"title": "عنوان الدرس الدقيق كما يظهر في صفحة عين"} أو {"title": null}
+
+قواعد صارمة:
+- ممنوع التخمين من أرقام أو رموز الرابط.
+- إذا لم تجد صفحة هذا الرابط نفسه في منصة عين (ien.edu.sa) أو لم تتأكد من عنوان الدرس فيها حرفيًا، أجب {"title": null}.`;
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: "gemini-3.1-flash-lite",
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+          temperature: 0,
+        },
+      }),
+      18_000,
+      "ien-grounded-lookup"
+    );
+
+    const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const hasIenGroundingSource = Array.isArray(chunks) && chunks.some((chunk: any) => {
+      const uri = typeof chunk?.web?.uri === "string" ? chunk.web.uri : "";
+      return isIenUrl(uri);
+    });
+    if (!hasIenGroundingSource) return null;
+
+    const parsed = cleanAndParseJSON(response.text || "{}");
+    const rawTitle = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+    if (!rawTitle || isPlaceholderLessonTitle(rawTitle)) return null;
+
+    return {
+      title: rawTitle,
+      sourceFromIenDomain: true,
+    };
+  } catch (err: any) {
+    console.warn("[IEN Lookup] Grounded ien.edu.sa lookup unavailable:", err?.message);
+    return null;
+  }
+}
+
+/**
+ * Dual-source verification for a scanned عين (IEN) QR URL.
  *
- * Why ungrounded Gemini "propose → verify" was removed:
- * - The printed QR code URL carries only numeric coordinates (subject / unit /
- *   chapter / lesson), not the lesson title, and browsers cannot read the
- *   ien.edu.sa HTML page directly (CORS).
- * - Asking Gemini (without grounding) to guess the title from coordinates and
- *   then checking only whether that guessed title exists in the same grade on
- *   YouTube caused wrong real lessons from the same grade (e.g. «تقدير نواتج
- *   الضرب», lesson 6) to be falsely certified as verified for lesson 2-4
- *   («جمع الكسور العشرية وطرحها»).
+ * Returns a verified result ONLY when BOTH sources agree:
+ *  (a) Gemini with Google Search grounding extracts the title from the exact
+ *      `ien.edu.sa` URL itself (verified via groundingChunks).
+ *  (b) The official «عين دروس» YouTube channel has a video matching that
+ *      exact title, subject, and grade (with zero conflicting coordinates).
  *
- * Strict fail-closed flow:
- *  1. Query YouTube Data API for an official «عين دروس» video matching the
- *     decoded coordinates.
- *  2. Accept the result ONLY when the official video's own title explicitly
- *     matches the subject, grade, and ALL decoded coordinates (unit, chapter,
- *     lesson) with zero conflicting numbers.
- *  3. Otherwise return null so the UI asks the student for a photo of the
- *     first page of the lesson instead of guessing.
+ * If either source fails, is unavailable, or disagrees, returns null so the
+ * app asks the student to photograph the first page of the lesson without
+ * showing any «تم التحقق» badge, guessed title, or embedded video.
  *
  * Hard contract: never throws.
  */
@@ -1091,26 +1142,46 @@ export async function lookupIenLesson(params: {
   lesson?: number | null;
 }): Promise<IenLessonLookupResult | null> {
   try {
-    const yt = await lookupIenLessonOnYouTube({
-      code: params.code || params.scannedUrl,
-      subjectName: params.subjectName,
-      gradeLabel: params.gradeLabel,
-      gradeNumber: params.gradeNumber,
-      unit: params.unit,
-      chapter: params.chapter,
-      lesson: params.lesson,
+    // Source A: exact scanned ien.edu.sa URL via Gemini + Google Search grounding.
+    const ienSource = await lookupIenTitleFromGroundedPage(params.scannedUrl);
+    if (!ienSource) return null;
+
+    // Source B: official «عين دروس» YouTube video matching title + subject + grade.
+    const ytSource = await verifyIenTitleOnYouTube(
+      ienSource.title,
+      params.gradeLabel,
+      params.gradeNumber,
+      params.subjectName,
+      {},
+      {
+        unit: params.unit,
+        chapter: params.chapter,
+        lesson: params.lesson,
+        requireCoords: false,
+      }
+    );
+    if (!ytSource) return null;
+
+    // Pure dual-source agreement gate.
+    const agreement = verifyDualSourceAgreement({
+      ienTitle: ienSource.title,
+      ienSourceFromIenDomain: ienSource.sourceFromIenDomain,
+      youtubeTitle: ytSource.title,
+      youtubeOfficialChannel: ytSource.officialChannel,
+      youtubeMatchesSubject: ytSource.subjectMatched,
+      youtubeMatchesGrade: ytSource.gradeMatched,
+      youtubeHasConflictingCoords: ytSource.hasConflictingCoords,
     });
-    if (!yt || !yt.officialChannel || !yt.titleVerified || !yt.title) {
-      return null;
-    }
+    if (!agreement.agreed || !agreement.officialTitle) return null;
+
     return {
-      title: yt.title,
+      title: agreement.officialTitle,
       titleVerified: true,
-      youtubeUrl: yt.youtubeUrl,
+      youtubeUrl: ytSource.youtubeUrl,
       officialChannel: true,
     };
   } catch (err: any) {
-    console.warn("[IEN Lookup] YouTube lookup unavailable, continuing with coordinates only:", err?.message);
+    console.warn("[IEN Lookup] Dual-source verification failed:", err?.message);
     return null;
   }
 }

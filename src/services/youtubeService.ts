@@ -536,19 +536,28 @@ export interface IenTitleVerification {
   officialChannel: true;
   /** True only when all provided unit/chapter/lesson coordinates matched with zero conflicts. */
   coordinatesVerified: boolean;
+  /** True when the matched video satisfies subject matching. */
+  subjectMatched: boolean;
+  /** True when the matched video satisfies grade matching. */
+  gradeMatched: boolean;
+  /** Always false on returned results (conflicting videos are rejected). */
+  hasConflictingCoords: false;
 }
 
 /**
- * Verify a proposed lesson title against the official «عين دروس» channel.
+ * Verify a lesson title extracted from an official `ien.edu.sa` page against
+ * the official «عين دروس» YouTube channel.
  *
  * Strict rules:
  * - Official «عين دروس» channel only.
  * - Grade MUST match.
  * - Subject (when given) MUST match.
  * - Any conflicting unit/chapter/lesson coordinate in the video title rejects it.
- * - When coordinates (unit/chapter/lesson) are supplied, ALL of them must
- *   explicitly appear in the video title — otherwise the match is rejected
- *   (a bare grade+title hit cannot prove the video belongs to a numeric QR code).
+ * - When `requireCoords` is true (default when `coords` is passed), ALL supplied
+ *   unit/chapter/lesson coordinates must also appear in the video title.
+ *   When `requireCoords` is false (dual-source mode where Source A already came
+ *   from the exact `ien.edu.sa` page via Google Search grounding), titles that
+ *   omit coordinates are allowed as long as they have ZERO conflicting coordinates.
  */
 export async function verifyIenTitleOnYouTube(
   proposedTitle: string,
@@ -556,7 +565,12 @@ export async function verifyIenTitleOnYouTube(
   gradeNumber?: number | null,
   subjectName?: string,
   deps: IenYouTubeDeps = {},
-  coords?: { unit?: number | null; chapter?: number | null; lesson?: number | null }
+  coords?: {
+    unit?: number | null;
+    chapter?: number | null;
+    lesson?: number | null;
+    requireCoords?: boolean;
+  }
 ): Promise<IenTitleVerification | null> {
   const apiKey = (deps.apiKey ?? getYouTubeApiKey()).trim();
   if (!apiKey) return null; // feature off
@@ -577,13 +591,14 @@ export async function verifyIenTitleOnYouTube(
     const hasCoords = Boolean(
       coords && (coords.unit != null || coords.chapter != null || coords.lesson != null)
     );
+    const mustMatchAllCoords = hasCoords && (coords?.requireCoords !== false);
     for (const item of items) {
       if (!item.videoId || !isOfficialAinChannel(item.channelTitle)) continue;
       if (!titleGradeMatches(item.title, gradeLabel, gradeNumber)) continue;
       const normTitle = normalizeArabicForMatch(item.title);
       if (!titleSubjectMatches(normTitle, subjectName)) continue;
       if (coords && hasConflictingCoordinate(item.title, coords)) continue;
-      if (hasCoords && coords) {
+      if (mustMatchAllCoords && coords) {
         if (coords.unit != null && !coordinateHit(normTitle, "الوحدة", coords.unit)) continue;
         if (coords.chapter != null && !coordinateHit(normTitle, "الفصل", coords.chapter)) continue;
         if (coords.lesson != null && !coordinateHit(normTitle, "الدرس", coords.lesson)) continue;
@@ -599,11 +614,21 @@ export async function verifyIenTitleOnYouTube(
         extractedNorm.includes(proposalNorm) ||
         proposalNorm.includes(extractedNorm)
       ) {
+        const allCoordsPresent = Boolean(
+          hasCoords &&
+          coords &&
+          (coords.unit == null || coordinateHit(normTitle, "الوحدة", coords.unit)) &&
+          (coords.chapter == null || coordinateHit(normTitle, "الفصل", coords.chapter)) &&
+          (coords.lesson == null || coordinateHit(normTitle, "الدرس", coords.lesson))
+        );
         return {
           title: extracted,
           youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
           officialChannel: true,
-          coordinatesVerified: hasCoords,
+          coordinatesVerified: allCoordsPresent,
+          subjectMatched: true,
+          gradeMatched: true,
+          hasConflictingCoords: false,
         };
       }
     }
