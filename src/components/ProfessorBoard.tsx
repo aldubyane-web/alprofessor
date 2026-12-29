@@ -31,7 +31,9 @@ import {
   ShieldCheck,
   GraduationCap,
   Youtube,
+  Smartphone,
 } from 'lucide-react';
+import { isAndroidDevice, openIenLessonInApp } from '../utils/ienCode';
 import { ProfessorExplanation, QuizData, Flashcard, ChatMessage, GenderKey, ExplanationContent } from '../types';
 import { InteractiveQuiz } from './InteractiveQuiz';
 import { FlashcardsView } from './FlashcardsView';
@@ -474,6 +476,21 @@ ${explanation.professorTip}`;
             >
               <ExternalLink className="w-4 h-4" />
               افتح الدرس في منصة عين
+            </a>
+            <a
+              href={explanation.ienScan.scannedUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (isAndroidDevice()) {
+                  e.preventDefault();
+                  openIenLessonInApp(explanation.ienScan!.scannedUrl);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#0284C7] to-[#0EA5E9] hover:from-[#0369A1] hover:to-[#0284C7] text-white text-sm font-black shadow-sm transition-all active:scale-95"
+            >
+              <Smartphone className="w-4 h-4" />
+              افتح الدرس في تطبيق عين
             </a>
             <a
               href={explanation.ienScan.youtubeSearchUrl}

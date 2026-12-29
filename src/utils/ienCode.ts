@@ -343,6 +343,69 @@ export const extractYouTubeVideoId = (url?: string | null): string | null => {
   return null;
 };
 
+export const IEN_ANDROID_PACKAGE = 'com.newline.IEN';
+export const IEN_APP_FALLBACK_DELAY_MS = 1500;
+
+/** Detect Android user agents (browser-safe). */
+export const isAndroidDevice = (userAgent?: string): boolean => {
+  const ua =
+    userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  return /android/i.test(ua);
+};
+
+/**
+ * Build an Android Intent URL for opening the exact scanned `ien.edu.sa/qr/...`
+ * link inside the official Ain app (`com.newline.IEN`), with browser fallback.
+ */
+export const buildIenAndroidIntentUrl = (scannedUrl: string): string => {
+  const raw = scannedUrl.trim();
+  const withoutScheme = raw.replace(/^https?:\/\//i, '');
+  return `intent://${withoutScheme}#Intent;scheme=https;package=${IEN_ANDROID_PACKAGE};S.browser_fallback_url=${encodeURIComponent(raw)};end`;
+};
+
+const openUrlInNewTab = (url: string): void => {
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+};
+
+/**
+ * Attempt to open the exact scanned IEN lesson URL in the official Ain Android
+ * app via Intent. If the page stays visible after ~1500ms, fall back to opening
+ * the exact same URL in a new browser tab.
+ */
+export const openIenLessonInApp = (scannedUrl: string): void => {
+  const exactUrl = scannedUrl.trim();
+  if (!exactUrl) return;
+
+  if (!isAndroidDevice()) {
+    openUrlInNewTab(exactUrl);
+    return;
+  }
+
+  let appOpened = false;
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      appOpened = true;
+    }
+  };
+
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.location.href = buildIenAndroidIntentUrl(exactUrl);
+
+  window.setTimeout(() => {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    if (!appOpened && document.visibilityState === 'visible') {
+      openUrlInNewTab(exactUrl);
+    }
+  }, IEN_APP_FALLBACK_DELAY_MS);
+};
+
 /**
  * YouTube search URL for an IEN lesson on the official «دروس عين» channel.
  * Uses the verified official title when known; otherwise the decoded

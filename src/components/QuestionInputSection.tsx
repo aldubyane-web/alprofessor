@@ -13,6 +13,8 @@ import {
   ScanBarcode,
   Info,
   X,
+  ExternalLink,
+  Smartphone,
 } from 'lucide-react';
 import { BarcodeScanner } from './BarcodeScanner';
 import { StageKey, ExtractedImageMetadata, IenScanInfo } from '../types';
@@ -34,6 +36,8 @@ import {
   buildIenVerifiedLine,
   extractYouTubeVideoId,
   buildIenYoutubeSearchUrl,
+  isAndroidDevice,
+  openIenLessonInApp,
   IenLessonInfo,
 } from '../utils/ienCode';
 
@@ -142,6 +146,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
   const [isScannerOpen, setIsScannerOpen] = useState<boolean>(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [scanSuccess, setScanSuccess] = useState<string | null>(null);
+  const [scannedIenUrl, setScannedIenUrl] = useState<string | null>(null);
   const [isIenLookupRunning, setIsIenLookupRunning] = useState<boolean>(false);
   const [isCameraOpen, setIsCameraOpen] = useState<boolean>(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
@@ -469,6 +474,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       fallbackSubjectName !== info.subjectName;
 
     setScanNotice(null);
+    setScannedIenUrl(scannedUrl);
     setScanSuccess(
       `تم التعرّف من الباركود: ${coordinates} (${gradeLbl}، ${semLbl}) — جارٍ التحقق من عنوان الدرس الرسمي…`
     );
@@ -566,6 +572,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     // strict pattern — never guess coordinates or fall back to generic parsing.
     if (isIenUrl(raw)) {
       setScanSuccess(null);
+      setScannedIenUrl(null);
       setQuestionText('');
       setScanNotice(
         'تعذّر تحليل رابط منصة عين لأن صيغته لا تطابق نمط رمز الدرس المعتمد (K{الصف}-SM{الفصل الدراسي}-{المادة}-CH{الفصل}-L{الدرس}). يرجى تصوير أول صفحة من الدرس (عنوان الدرس مطبوع عليها) من أزرار التصوير/الرفع تحت 👇'
@@ -573,6 +580,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       return;
     }
 
+    setScannedIenUrl(null);
     const lessonQuery = extractLessonQueryFromCode(raw);
     if (lessonQuery) {
       setScanNotice(null);
@@ -788,19 +796,52 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
 
       {/* Notice after a barcode scan that carried no readable lesson name */}
       {scanNotice && (
-        <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl px-4 py-3 flex items-start gap-2">
-          <Info className="w-4.5 h-4.5 text-[#D97706] shrink-0 mt-0.5" />
-          <p className="flex-1 text-xs sm:text-sm font-bold text-[#92400E] leading-relaxed">
-            {scanNotice}
-          </p>
-          <button
-            type="button"
-            onClick={() => setScanNotice(null)}
-            className="p-1 rounded-lg hover:bg-[#FDE68A]/60 text-[#92400E] cursor-pointer shrink-0"
-            aria-label="إغلاق التنبيه"
-          >
-            <X className="w-4 h-4" />
-          </button>
+        <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl px-4 py-3 space-y-2.5">
+          <div className="flex items-start gap-2">
+            <Info className="w-4.5 h-4.5 text-[#D97706] shrink-0 mt-0.5" />
+            <p className="flex-1 text-xs sm:text-sm font-bold text-[#92400E] leading-relaxed">
+              {scanNotice}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setScanNotice(null);
+                setScannedIenUrl(null);
+              }}
+              className="p-1 rounded-lg hover:bg-[#FDE68A]/60 text-[#92400E] cursor-pointer shrink-0"
+              aria-label="إغلاق التنبيه"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {scannedIenUrl && (
+            <div className="flex flex-wrap gap-2 pr-6">
+              <a
+                href={scannedIenUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#D97706] to-[#F59E0B] hover:from-[#B45309] hover:to-[#D97706] text-white text-sm font-black shadow-sm transition-all active:scale-95"
+              >
+                <ExternalLink className="w-4 h-4" />
+                افتح الدرس في منصة عين
+              </a>
+              <a
+                href={scannedIenUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (isAndroidDevice()) {
+                    e.preventDefault();
+                    openIenLessonInApp(scannedIenUrl);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#0284C7] to-[#0EA5E9] hover:from-[#0369A1] hover:to-[#0284C7] text-white text-sm font-black shadow-sm transition-all active:scale-95"
+              >
+                <Smartphone className="w-4 h-4" />
+                افتح الدرس في تطبيق عين
+              </a>
+            </div>
+          )}
         </div>
       )}
 
