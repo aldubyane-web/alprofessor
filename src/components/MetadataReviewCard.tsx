@@ -117,14 +117,20 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
     : Math.min(parsedPercent, 85);
   const displayConfidenceLabel =
     parsedPercent > 0 ? `${displayPercent}%` : metadata.confidence || 'غير مؤكدة';
+  const requiresFirstPagePhoto = Boolean(
+    !metadata.isManuallyEdited &&
+      (metadata.needsFirstPagePhoto || !metadata.detectedTitle?.trim())
+  );
   const showNeedsConfirmation = Boolean(
     !metadata.isManuallyEdited &&
-      (metadata.needsConfirmation || !bothPrintedClearly || !metadata.detectedTitle?.trim())
+      (metadata.needsConfirmation || !bothPrintedClearly || requiresFirstPagePhoto)
   );
 
   const confirmationText =
     metadata.confirmationMessage ||
-    (showNeedsConfirmation
+    (requiresFirstPagePhoto
+      ? 'تعذر التحقق من عنوان الدرس من هذه الصورة — يُرجى تصوير أول صفحة من الدرس بوضوح قبل بدء الشرح.'
+      : showNeedsConfirmation
       ? `تعرّف مبدئي على ${metadata.grade} — ${metadata.subject} — ${metadata.term} — يُرجى التأكيد`
       : `تم تحديد ${metadata.grade} — ${metadata.subject} — ${metadata.term}`);
 
@@ -176,10 +182,16 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
             <span className="text-lg">❓</span>
             <div>
               <span className="text-sm font-bold text-white font-['Readex_Pro',sans-serif]">
-                {showNeedsConfirmation ? 'يرجى تأكيد البيانات المكتشفة' : 'هل هذا صحيح؟'}
+                {requiresFirstPagePhoto
+                  ? 'يُرجى تصوير أول صفحة من الدرس'
+                  : showNeedsConfirmation
+                  ? 'يرجى تأكيد البيانات المكتشفة'
+                  : 'هل هذا صحيح؟'}
               </span>
               <p className="text-[11px] text-white/90">
-                {showNeedsConfirmation
+                {requiresFirstPagePhoto
+                  ? 'لن يتم تخمين عنوان الدرس أو شرحه دون تحقق — التقط صورة أول صفحة من الدرس أو اكتب العنوان من زر التصحيح اليدوي.'
+                  : showNeedsConfirmation
                   ? 'لم يظهر رقم الوحدة واسم الكتاب معاً بوضوح على الصفحة — راجع ما اكتُشف وعدّله إن لزم قبل بدء الشرح.'
                   : 'راجع الصف والمادة قبل بدء الشرح للتأكد من ملاءمته لدرسك.'}
               </p>
@@ -191,8 +203,8 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
               type="button"
               id="btn_confirm_metadata_direct"
               onClick={onConfirm}
-              disabled={isLoading}
-              className="px-5 py-2.5 bg-gradient-to-l from-[#FACC15] to-[#FB923C] hover:from-[#FDE047] hover:to-[#FF7A59] text-[#0F2A43] text-xs sm:text-sm font-black rounded-xl shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-50"
+              disabled={isLoading || requiresFirstPagePhoto}
+              className="px-5 py-2.5 bg-gradient-to-l from-[#FACC15] to-[#FB923C] hover:from-[#FDE047] hover:to-[#FF7A59] text-[#0F2A43] text-xs sm:text-sm font-black rounded-xl shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? (
                 <>
@@ -202,7 +214,7 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-[#0F2A43]" />
-                  <span>نعم، هذا صحيح (ابدأ الشرح المفصّل)</span>
+                  <span>{requiresFirstPagePhoto ? 'بانتظار تصوير أول صفحة من الدرس' : 'نعم، هذا صحيح (ابدأ الشرح المفصّل)'}</span>
                 </>
               )}
             </button>
@@ -376,7 +388,7 @@ export const MetadataReviewCard: React.FC<MetadataReviewCardProps> = ({
           {metadata.detectedTitle?.trim() ? (
             <span className="font-bold text-[#0284C7]">{metadata.detectedTitle}</span>
           ) : (
-            <span className="font-bold text-[#D97706]">لم يُكتشف بوضوح — يرجى التأكيد أو إدخاله من زر التصحيح اليدوي</span>
+            <span className="font-bold text-[#D97706]">لم يُتحقق منه — يُرجى تصوير أول صفحة من الدرس أو إدخال العنوان يدوياً</span>
           )}
           {metadata.bookSeries && (
             <span className="text-[#6D28D9] bg-[#F5F3FF] px-2 py-0.5 rounded-md border border-[#DDD6FE] font-bold">

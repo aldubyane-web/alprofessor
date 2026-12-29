@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { BarcodeScanner } from './BarcodeScanner';
 import { StageKey, ExtractedImageMetadata, IenScanInfo } from '../types';
-import { lookupIenLesson } from '../services/geminiService';
+import { lookupIenLesson, IenLessonLookupResult } from '../services/geminiService';
 import {
   STAGES_CONFIG,
   GRADES_LIST,
@@ -475,7 +475,7 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     );
     setIsIenLookupRunning(true);
 
-    let lookup: { title: string | null; youtubeUrl: string | null; officialChannel?: boolean } | null = null;
+    let lookup: IenLessonLookupResult | null = null;
     try {
       lookup = await lookupIenLesson({
         scannedUrl,
@@ -494,9 +494,12 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     }
     setIsIenLookupRunning(false);
 
-    const youtubeVideoId = lookup?.youtubeUrl
-      ? extractYouTubeVideoId(lookup.youtubeUrl)
-      : null;
+    const isVerified = Boolean(lookup?.title && lookup?.titleVerified);
+    const verifiedTitle = isVerified ? lookup!.title! : null;
+    const youtubeVideoId =
+      isVerified && lookup?.youtubeUrl
+        ? extractYouTubeVideoId(lookup.youtubeUrl)
+        : null;
     const ienScan: IenScanInfo = {
       scannedUrl,
       code: info.code,
@@ -504,27 +507,27 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       gradeLabel: gradeLbl,
       semesterLabel: semLbl,
       coordinatesText: coordinates,
-      officialTitle: lookup?.title || undefined,
-      titleVerified: !!lookup?.title,
+      officialTitle: verifiedTitle || undefined,
+      titleVerified: isVerified,
       youtubeUrl: youtubeVideoId && lookup?.youtubeUrl ? lookup.youtubeUrl : undefined,
       youtubeVideoId: youtubeVideoId || undefined,
       officialVideo: youtubeVideoId ? !!lookup?.officialChannel : undefined,
       youtubeSearchUrl: buildIenYoutubeSearchUrl({
-        title: lookup?.title,
+        title: verifiedTitle,
         subjectName: info.subjectName || fallbackSubjectName,
         gradeLabel: gradeLbl,
         coordinatesText: coordinates,
       }),
     };
 
-    if (lookup?.title) {
+    if (verifiedTitle) {
       // Verified path: the verified official title IS the lesson name;
       // the decoded coordinates ride along as supporting context in the
       // request.
-      let line = buildIenVerifiedLine(lookup.title, info, fallbackSubjectName, extras);
+      let line = buildIenVerifiedLine(verifiedTitle, info, fallbackSubjectName, extras);
       if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
-      const submitText = `${lookup.title} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
-      const metadata = buildIenMetadata(info, lookup.title);
+      const submitText = `${verifiedTitle} (${coordinates}${gradeLbl ? `، ${gradeLbl}` : ''}${semLbl ? `، ${semLbl}` : ''})`;
+      const metadata = buildIenMetadata(info, verifiedTitle);
       setScanSuccess(line);
       setQuestionText(submitText);
       handleFormSubmit(undefined, submitText, metadata, ienScan);

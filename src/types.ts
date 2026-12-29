@@ -97,6 +97,7 @@ export interface ExtractedImageMetadata {
   confidence?: string;
   confidencePercent?: number;
   needsConfirmation?: boolean;
+  needsFirstPagePhoto?: boolean;
   confirmationMessage?: string;
   kottbyMatchingEvidence?: string;
   suggestedKtbbyUrl?: string;

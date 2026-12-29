@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Sparkles, User, BookOpen, RotateCcw, Volume2, VolumeX, Headphones, Heart, Share2, Check } from 'lucide-react';
+import { Bookmark, Sparkles, User, BookOpen, RotateCcw, Volume2, VolumeX, Headphones, Heart, Share2, Check, Download } from 'lucide-react';
 import { GenderKey, StageKey } from '../types';
 import { STAGES_CONFIG, GRADES_LIST, SUBJECTS_LIST } from '../data/curriculumData';
 import { ProfessorSpeaker, SpeechState } from '../utils/speech';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface HeaderProps {
   stage: StageKey;
@@ -47,6 +48,11 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const [shareCopied, setShareCopied] = useState(false);
+  const { canInstall, installApp } = usePWAInstall();
+
+  const handleInstallApp = async () => {
+    await installApp();
+  };
 
   const APP_SHARE_URL = 'https://prof.alzubyani.com';
 
@@ -209,6 +215,20 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Heart className="w-3.5 h-3.5 text-[#FF7A59] fill-[#FF7A59]/30" />
               <span className="hidden md:inline">إهداء التطبيق</span>
+            </button>
+          )}
+
+          {/* Install App Button (shown only when beforeinstallprompt is available) */}
+          {canInstall && (
+            <button
+              id="btn_install_app_header"
+              type="button"
+              onClick={handleInstallApp}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border shadow-2xs hover:bg-[#ECFDF5] active:scale-95 bg-white border-[#A7F3D0] text-[#059669] cursor-pointer whitespace-nowrap"
+              title="ثبّت التطبيق"
+            >
+              <Download className="w-3.5 h-3.5 text-[#059669]" />
+              <span>ثبّت التطبيق</span>
             </button>
           )}
 

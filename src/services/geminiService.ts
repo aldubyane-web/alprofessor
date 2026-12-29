@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { normalizeArabicForSpeech } from "../utils/arabicSpeechNormalizer";
 import { SUBJECTS_LIST } from "../data/curriculumData";
-import { lookupIenLessonOnYouTube, verifyIenTitleOnYouTube } from "./youtubeService";
+import { lookupIenLessonOnYouTube } from "./youtubeService";
 
 // Official Kottby.net URLs mapped strictly to user specification:
 // • الصف الأول ابتدائي ← رابط: /s1/
@@ -43,14 +43,15 @@ const KOTTBY_GRADE_URLS: Record<string, string> = {
   "الثالث ثانوي — المسار العلمي (العام)": "https://www.kottby.net/t3/",
 };
 
-const KOTTBY_DETAILED_LESSON_LINKS: { pattern: RegExp; url: string; title: string }[] = [
-  { pattern: /مقارن|تصنيف/i, url: "https://www.kottby.net/tsnef-1/", title: "المقارنة والتصنيف" },
-  { pattern: /أعداد.*حتى 5|اعداد.*حتى 5|أعداد.*حتى ٥/i, url: "https://www.kottby.net/hta-1/", title: "الأعداد حتى 5" },
-  { pattern: /موقع|نمط|الأنماط/i, url: "https://www.kottby.net/nmd-1/", title: "الموقع والنمط" },
-  { pattern: /أعداد.*حتى 10|اعداد.*حتى 10|أعداد.*حتى ١٠/i, url: "https://www.kottby.net/aladad-1/", title: "الأعداد حتى 10" },
-  { pattern: /أعداد.*حتى 20|اعداد.*حتى 20|أعداد.*حتى ٢٠/i, url: "https://www.kottby.net/adad-1/", title: "الأعداد حتى 20" },
+const KOTTBY_DETAILED_LESSON_LINKS: { pattern: RegExp; gradePattern: RegExp; url: string; title: string }[] = [
+  { pattern: /مقارن|تصنيف/i, gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i, url: "https://www.kottby.net/tsnef-1/", title: "المقارنة والتصنيف" },
+  { pattern: /أعداد.*حتى 5|اعداد.*حتى 5|أعداد.*حتى ٥/i, gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i, url: "https://www.kottby.net/hta-1/", title: "الأعداد حتى 5" },
+  { pattern: /موقع|نمط|الأنماط/i, gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i, url: "https://www.kottby.net/nmd-1/", title: "الموقع والنمط" },
+  { pattern: /أعداد.*حتى 10|اعداد.*حتى 10|أعداد.*حتى ١٠/i, gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i, url: "https://www.kottby.net/aladad-1/", title: "الأعداد حتى 10" },
+  { pattern: /أعداد.*حتى 20|اعداد.*حتى 20|أعداد.*حتى ٢٠/i, gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i, url: "https://www.kottby.net/adad-1/", title: "الأعداد حتى 20" },
   {
-    pattern: /جمع|طرح.*جمع|الفصل السادس.*رياضيات|حقائق الجمع/i,
+    pattern: /طرائق الجمع|جمل الجمع|حقائق الجمع|الفصل السادس.*رياضيات/i,
+    gradePattern: /أول ابتدائي|1 ابتدائي|١ ابتدائي/i,
     url: "https://www.kottby.net/%D8%AD%D9%84-%D8%A7%D9%84%D9%81%D8%B5%D9%84-%D8%A7%D9%84%D8%B3%D8%A7%D8%AF%D8%B3-%D8%B1%D9%8A%D8%A7%D8%B6%D9%8A%D8%A7%D8%AA-%D9%81%D9%A1/",
     title: "درس الجمع وحل الفصل السادس رياضيات",
   },
@@ -84,10 +85,18 @@ export function resolveOfficialKottbyUrl(grade?: string, title?: string, questio
   }
 
   const combined = `${title || ""} ${question || ""}`;
-  // 2. Check detailed solutions list
-  for (const item of KOTTBY_DETAILED_LESSON_LINKS) {
-    if (item.pattern.test(combined)) {
-      return item.url;
+  // 2. Check detailed solutions list strictly scoped by gradePattern when a grade is provided
+  if (grade) {
+    for (const item of KOTTBY_DETAILED_LESSON_LINKS) {
+      if (item.gradePattern.test(grade) && item.pattern.test(combined)) {
+        return item.url;
+      }
+    }
+  } else {
+    for (const item of KOTTBY_DETAILED_LESSON_LINKS) {
+      if (item.pattern.test(combined)) {
+        return item.url;
+      }
     }
   }
 
@@ -1032,92 +1041,42 @@ ${text ? `السؤال أو التمرين أو الدرس المحدد من ا�
 export interface IenLessonLookupResult {
   /**
    * Verified official lesson title, or null. A title is ONLY ever returned
-   * when it was extracted from the official «عين دروس» channel's own video
-   * title for this lesson — never a model guess.
+   * when it was extracted from an official «عين دروس» video whose own title
+   * explicitly matches subject + grade + ALL decoded coordinates (unit,
+   * chapter, lesson) with zero conflicting numbers — never a model guess.
    */
   title: string | null;
-  /** YouTube watch URL of the lesson video, or null when none was found. */
+  /** True only when the title and video strictly matched the scanned code's coordinates. */
+  titleVerified: boolean;
+  /** YouTube watch URL of the lesson video, or null when none was verified. */
   youtubeUrl: string | null;
   /** True when youtubeUrl is a video from the official «عين دروس» channel. */
   officialChannel: boolean;
 }
 
 /**
- * Ask Gemini — ONE plain call, no grounding — for the exact printed title
- * of the lesson at the scanned coordinates.
- *
- * The answer is ONLY a proposal: a plain model call can be confidently
- * wrong about a title, so the result is never used until
- * verifyIenTitleOnYouTube confirms it against the official channel. The
- * prompt demands {"title": null} unless the model is fully certain.
- * Any error/timeout → null. Never throws.
- */
-async function proposeIenLessonTitle(params: {
-  coordinatesText: string;
-  subjectName?: string;
-  gradeLabel?: string;
-  semesterLabel?: string;
-}): Promise<string | null> {
-  try {
-    const ai = getGeminiClient();
-    const lines: string[] = [];
-    if (params.subjectName) lines.push(`المادة: ${params.subjectName}`);
-    if (params.gradeLabel) lines.push(`الصف: ${params.gradeLabel}`);
-    if (params.semesterLabel) lines.push(`الفصل الدراسي: ${params.semesterLabel}`);
-    if (params.coordinatesText) lines.push(`موضع الدرس في الكتاب: ${params.coordinatesText}`);
-    const prompt = `أنت خبير في المناهج والكتب المدرسية السعودية الرسمية (مناهج وزارة التعليم السعودية / منصة عين).
-${lines.join("\n")}
-ما عنوان الدرس المطبوع حرفيًا في الكتاب لهذا الموضع بالضبط؟
-أجب بصيغة JSON فقط على الشكل: {"title": "عنوان الدرس"} أو {"title": null}.
-تنبيه صارم: لا تخمّن أبدًا. إذا لم تكن متأكدًا تمامًا من العنوان الحرفي لهذا الدرس بعينه في هذا الكتاب وهذا الصف وهذا الفصل الدراسي، فأجب {"title": null}.`;
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: "gemini-3.1-flash-lite",
-        contents: prompt,
-        config: { responseMimeType: "application/json", temperature: 0 },
-      }),
-      18_000,
-      "ien-title-proposal"
-    );
-    const parsed = cleanAndParseJSON(response.text || "{}");
-    const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
-    return title ? title : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Resolve the REAL lesson behind a scanned عين (IEN) QR code.
  *
- * The printed code carries only coordinates (subject / unit / chapter /
- * lesson numbers) — NOT the lesson title — so explaining from coordinates
- * alone makes the model guess a different lesson.
+ * Why ungrounded Gemini "propose → verify" was removed:
+ * - The printed QR code URL carries only numeric coordinates (subject / unit /
+ *   chapter / lesson), not the lesson title, and browsers cannot read the
+ *   ien.edu.sa HTML page directly (CORS).
+ * - Asking Gemini (without grounding) to guess the title from coordinates and
+ *   then checking only whether that guessed title exists in the same grade on
+ *   YouTube caused wrong real lessons from the same grade (e.g. «تقدير نواتج
+ *   الضرب», lesson 6) to be falsely certified as verified for lesson 2-4
+ *   («جمع الكسور العشرية وطرحها»).
  *
- * History: this used to ask Gemini with Google Search grounding for the
- * title + video. In production EVERY grounded call on this project's key
- * returns 429 RESOURCE_EXHAUSTED (grounding has its own quota, which is
- * exhausted) while plain calls succeed — the grounded lookup could never
- * work.
+ * Strict fail-closed flow:
+ *  1. Query YouTube Data API for an official «عين دروس» video matching the
+ *     decoded coordinates.
+ *  2. Accept the result ONLY when the official video's own title explicitly
+ *     matches the subject, grade, and ALL decoded coordinates (unit, chapter,
+ *     lesson) with zero conflicting numbers.
+ *  3. Otherwise return null so the UI asks the student for a photo of the
+ *     first page of the lesson instead of guessing.
  *
- * Why not just search YouTube by coordinates: the official «عين دروس»
- * video titles carry NO unit/chapter/lesson coordinates, so a coordinate
- * search ties across every lesson of the same subject/grade and the
- * top-ranked official video is usually a DIFFERENT lesson. Presenting its
- * title as "verified" would confidently teach the wrong lesson.
- *
- * Flow (never returns an unverified title or video):
- *  1. propose → verify: a plain Gemini call proposes the exact printed
- *     title (or null when unsure); the proposal is accepted ONLY when an
- *     official «عين دروس» video's own title matches it AND carries the
- *     scanned grade (verifyIenTitleOnYouTube).
- *  2. coordinate search as a last resort, gated on titleVerified — which
- *     now requires a unit/lesson coordinate hit inside the video title
- *     itself, something official titles effectively never carry.
- *  3. otherwise null: the caller keeps the honest coordinates-only flow
- *     with the عين / YouTube-search buttons.
- *
- * Hard contract: never throws; added latency is capped at ~25s.
+ * Hard contract: never throws.
  */
 export async function lookupIenLesson(params: {
   scannedUrl: string;
@@ -1131,29 +1090,6 @@ export async function lookupIenLesson(params: {
   chapter?: number | null;
   lesson?: number | null;
 }): Promise<IenLessonLookupResult | null> {
-  // 1) Propose a title, then verify it against the official channel.
-  try {
-    const proposed = await proposeIenLessonTitle(params);
-    if (proposed) {
-      const verified = await verifyIenTitleOnYouTube(
-        proposed,
-        params.gradeLabel,
-        params.gradeNumber,
-        params.subjectName
-      );
-      if (verified) {
-        return {
-          title: verified.title,
-          youtubeUrl: verified.youtubeUrl,
-          officialChannel: true,
-        };
-      }
-    }
-  } catch (err: any) {
-    console.warn("[IEN Lookup] Title proposal/verification unavailable:", err?.message);
-  }
-
-  // 2) Coordinate search — pass through ONLY a coordinate-verified title.
   try {
     const yt = await lookupIenLessonOnYouTube({
       code: params.code || params.scannedUrl,
@@ -1164,11 +1100,14 @@ export async function lookupIenLesson(params: {
       chapter: params.chapter,
       lesson: params.lesson,
     });
-    if (!yt || !yt.titleVerified) return null;
+    if (!yt || !yt.officialChannel || !yt.titleVerified || !yt.title) {
+      return null;
+    }
     return {
       title: yt.title,
+      titleVerified: true,
       youtubeUrl: yt.youtubeUrl,
-      officialChannel: yt.officialChannel,
+      officialChannel: true,
     };
   } catch (err: any) {
     console.warn("[IEN Lookup] YouTube lookup unavailable, continuing with coordinates only:", err?.message);
@@ -1253,6 +1192,7 @@ ${CONTENT_INTEGRITY_GUARD}
 
     const parsed = cleanAndParseJSON(response.text || "{}");
 
+    const resolvedLessonTitle = lessonTitle.trim() || parsed.detectedTitle || "درس المقرر";
     parsed.pageNumber = "";
     parsed.ktbbyReference = {
       sourceName: "منصة كتبي التعليمية • منصة مكتبتي",
@@ -1260,10 +1200,10 @@ ${CONTENT_INTEGRITY_GUARD}
       officialBookTitle: `مقرر ${subject} - ${grade} - ${term}`,
       curriculumStandard: "شرح ذكاء اصطناعي متوافق مع المنهج السعودي",
       unitChapter: parsed.ktbbyReference?.unitChapter || parsed.unitChapter || "الوحدة الدراسية المقررة",
-      lessonTitle: parsed.detectedTitle || lessonTitle || "درس المقرر",
+      lessonTitle: resolvedLessonTitle,
       pageNumber: "",
-      verifiedSummary: `هذا الشرح هو شرح ذكاء اصطناعي متوافق مع المنهج السعودي لدرس «${parsed.detectedTitle || lessonTitle}». يمكنك الرجوع إلى رابط المصدر الرسمي للصف/الكتاب في منصة كتبي التعليمية (www.kottby.net)، وكذلك منصة مكتبتي كمرجع ثانٍ.`,
-      searchQuery: `${parsed.detectedTitle || lessonTitle} ${grade} ${subject} كتبي`,
+      verifiedSummary: `هذا الشرح هو شرح ذكاء اصطناعي متوافق مع المنهج السعودي لدرس «${resolvedLessonTitle}». يمكنك الرجوع إلى رابط المصدر الرسمي للصف/الكتاب في منصة كتبي التعليمية (www.kottby.net)، وكذلك منصة مكتبتي كمرجع ثانٍ.`,
+      searchQuery: `${resolvedLessonTitle} ${grade} ${subject} كتبي`,
     };
 
     return {

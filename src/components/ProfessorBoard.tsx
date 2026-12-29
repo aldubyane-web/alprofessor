@@ -423,17 +423,11 @@ ${explanation.professorTip}`;
                 حُدّد الدرس من إحداثيات باركود الكتاب فقط
               </span>
             )}
-            {!explanation.ienScan.titleVerified && explanation.ienScan.officialVideo && explanation.ienScan.youtubeVideoId && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-2 py-0.5 rounded-full">
-                <Youtube className="w-3.5 h-3.5" />
-                فيديو رسمي من عين دروس
-              </span>
-            )}
           </div>
 
           <div className="space-y-0.5">
             <p className="text-sm sm:text-base font-black text-[#0F2A43] leading-relaxed">
-              {explanation.ienScan.officialTitle || explanation.ienScan.coordinatesText}
+              {(explanation.ienScan.titleVerified && explanation.ienScan.officialTitle) || explanation.ienScan.coordinatesText}
             </p>
             {[
               explanation.ienScan.titleVerified ? explanation.ienScan.coordinatesText : null,
@@ -452,7 +446,7 @@ ${explanation.professorTip}`;
             )}
           </div>
 
-          {explanation.ienScan.youtubeVideoId && (
+          {explanation.ienScan.titleVerified && explanation.ienScan.youtubeVideoId && (
             <div className="bg-white border border-[#FDE68A] rounded-2xl p-3 space-y-2">
               <p className="flex items-center gap-1.5 text-xs font-black text-[#B91C1C]">
                 <Youtube className="w-4 h-4" />
