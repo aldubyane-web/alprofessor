@@ -19,6 +19,8 @@ import {
 import { BarcodeScanner } from './BarcodeScanner';
 import { StageKey, ExtractedImageMetadata, IenScanInfo } from '../types';
 import { lookupIenLesson, IenLessonLookupResult } from '../services/geminiService';
+import { verifyIenTitleOnYouTube } from '../services/youtubeService';
+import { findIenBookLesson } from '../utils/ienBookIndex';
 import {
   STAGES_CONFIG,
   GRADES_LIST,
@@ -480,22 +482,56 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     );
     setIsIenLookupRunning(true);
 
+    const bookEntry = findIenBookLesson(scannedUrl);
     let lookup: IenLessonLookupResult | null = null;
-    try {
-      lookup = await lookupIenLesson({
-        scannedUrl,
-        coordinatesText: coordinates,
-        subjectName: info.subjectName || info.subjectCode,
-        gradeLabel: gradeLbl,
-        semesterLabel: semLbl,
-        code: info.code,
-        gradeNumber: info.gradeNumber,
-        unit: info.unit,
-        chapter: info.chapter,
-        lesson: info.lesson,
-      });
-    } catch {
-      lookup = null;
+    if (bookEntry) {
+      let ytVideoUrl: string | null = null;
+      let ytOfficial = false;
+      try {
+        const yt = await verifyIenTitleOnYouTube(
+          bookEntry.printed_title,
+          gradeLbl,
+          info.gradeNumber,
+          info.subjectName || info.subjectCode,
+          {},
+          {
+            unit: info.unit,
+            chapter: info.chapter,
+            lesson: info.lesson,
+            requireCoords: false,
+          }
+        );
+        if (yt) {
+          ytVideoUrl = yt.youtubeUrl;
+          ytOfficial = yt.officialChannel;
+        }
+      } catch {
+        ytVideoUrl = null;
+        ytOfficial = false;
+      }
+      lookup = {
+        title: bookEntry.printed_title,
+        titleVerified: true,
+        youtubeUrl: ytVideoUrl,
+        officialChannel: ytOfficial,
+      };
+    } else {
+      try {
+        lookup = await lookupIenLesson({
+          scannedUrl,
+          coordinatesText: coordinates,
+          subjectName: info.subjectName || info.subjectCode,
+          gradeLabel: gradeLbl,
+          semesterLabel: semLbl,
+          code: info.code,
+          gradeNumber: info.gradeNumber,
+          unit: info.unit,
+          chapter: info.chapter,
+          lesson: info.lesson,
+        });
+      } catch {
+        lookup = null;
+      }
     }
     setIsIenLookupRunning(false);
 

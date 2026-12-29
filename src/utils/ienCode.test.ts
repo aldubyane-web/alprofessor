@@ -8,6 +8,7 @@ import {
   semesterLabelAr,
   verifyDualSourceAgreement,
 } from './ienCode';
+import { findIenBookLesson } from './ienBookIndex';
 
 describe('parseIenLessonCode (strict positional regex)', () => {
   it('parses the real textbook code accurately without mistaking prefix PE for the subject', () => {
@@ -168,5 +169,27 @@ describe('verifyDualSourceAgreement (pure dual-source verification)', () => {
     expect(
       verifyDualSourceAgreement({ ...validInput, youtubeHasConflictingCoords: true })
     ).toMatchObject({ agreed: false, officialTitle: null, reason: 'youtube_coordinate_conflict' });
+  });
+});
+
+describe('findIenBookLesson (documented official book index)', () => {
+  it('matches the real code https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH2-L6 and returns verified title', () => {
+    const entry = findIenBookLesson('https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH2-L6');
+    expect(entry).not.toBeNull();
+    expect(entry!.printed_title).toBe('جمع الكسور العشرية وطرحها');
+    expect(entry!.printed_lesson).toBe('2-4');
+    expect(entry!.start_page).toBe(59);
+  });
+
+  it('matches uppercase MATH variant https://ien.edu.sa/qr/L-GE-PE-K05-SM1-MATH-CH2-L6 case-insensitively', () => {
+    const entry = findIenBookLesson('https://ien.edu.sa/qr/L-GE-PE-K05-SM1-MATH-CH2-L6');
+    expect(entry).not.toBeNull();
+    expect(entry!.printed_title).toBe('جمع الكسور العشرية وطرحها');
+    expect(entry!.printed_lesson).toBe('2-4');
+    expect(entry!.start_page).toBe(59);
+  });
+
+  it('returns null for an unindexed code https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH9-L1', () => {
+    expect(findIenBookLesson('https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH9-L1')).toBeNull();
   });
 });
