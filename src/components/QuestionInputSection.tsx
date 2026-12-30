@@ -20,7 +20,7 @@ import { BarcodeScanner } from './BarcodeScanner';
 import { StageKey, ExtractedImageMetadata, IenScanInfo } from '../types';
 import { lookupIenLesson, IenLessonLookupResult } from '../services/geminiService';
 import { verifyIenTitleOnYouTube } from '../services/youtubeService';
-import { findIenBookLesson } from '../utils/ienBookIndex';
+import { findIenBookLessonAsync, applyIenBookEntryToInfo } from '../utils/ienBookIndex';
 import {
   STAGES_CONFIG,
   GRADES_LIST,
@@ -482,7 +482,18 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
     );
     setIsIenLookupRunning(true);
 
-    const bookEntry = findIenBookLesson(scannedUrl);
+    const bookEntry = await findIenBookLessonAsync(scannedUrl);
+    const effectiveInfo = bookEntry ? applyIenBookEntryToInfo(info, bookEntry) : info;
+    const effectiveCoordinates = composeIenLessonQuery(effectiveInfo);
+    const effectiveGradeLbl = gradeLabelAr(effectiveInfo.gradeNumber);
+    const effectiveSemLbl = semesterLabelAr(effectiveInfo.semester);
+    const effectiveExtras: string[] = [effectiveGradeLbl, effectiveSemLbl];
+    const effectiveSubjectName = effectiveInfo.subjectName || effectiveInfo.subjectCode;
+    const effectiveCodeSubjectDiffers =
+      effectiveInfo.subjectName !== null &&
+      effectiveInfo.subjectAppId !== activeSubjectId &&
+      fallbackSubjectName !== effectiveInfo.subjectName;
+
     let lookup: IenLessonLookupResult | null = null;
     if (bookEntry) {
       let ytVideoUrl: string | null = null;
@@ -490,14 +501,14 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       try {
         const yt = await verifyIenTitleOnYouTube(
           bookEntry.printed_title,
-          gradeLbl,
-          info.gradeNumber,
-          info.subjectName || info.subjectCode,
+          effectiveGradeLbl,
+          effectiveInfo.gradeNumber,
+          effectiveSubjectName,
           {},
           {
-            unit: info.unit,
-            chapter: info.chapter,
-            lesson: info.lesson,
+            unit: effectiveInfo.unit,
+            chapter: effectiveInfo.chapter,
+            lesson: effectiveInfo.lesson,
             requireCoords: false,
           }
         );
@@ -543,11 +554,11 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
         : null;
     const ienScan: IenScanInfo = {
       scannedUrl,
-      code: info.code,
-      subjectName: info.subjectName || info.subjectCode,
-      gradeLabel: gradeLbl,
-      semesterLabel: semLbl,
-      coordinatesText: coordinates,
+      code: effectiveInfo.code,
+      subjectName: effectiveSubjectName,
+      gradeLabel: effectiveGradeLbl,
+      semesterLabel: effectiveSemLbl,
+      coordinatesText: effectiveCoordinates,
       officialTitle: verifiedTitle || undefined,
       titleVerified: isVerified,
       youtubeUrl: youtubeVideoId && lookup?.youtubeUrl ? lookup.youtubeUrl : undefined,
@@ -555,17 +566,20 @@ export const QuestionInputSection: React.FC<QuestionInputSectionProps> = ({
       officialVideo: youtubeVideoId ? !!lookup?.officialChannel : undefined,
       youtubeSearchUrl: buildIenYoutubeSearchUrl({
         title: verifiedTitle,
-        subjectName: info.subjectName || info.subjectCode,
-        gradeLabel: gradeLbl,
-        coordinatesText: coordinates,
+        subjectName: effectiveSubjectName,
+        gradeLabel: effectiveGradeLbl,
+        coordinatesText: effectiveCoordinates,
       }),
     };
 
     if (verifiedTitle) {
-      let line = buildIenVerifiedLine(verifiedTitle, info, undefined, extras);
-      if (codeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
-      const submitText = `${verifiedTitle} (${coordinates}، ${gradeLbl}، ${semLbl})`;
-      const metadata = buildIenMetadata(info, verifiedTitle);
+      let line = buildIenVerifiedLine(verifiedTitle, effectiveInfo, undefined, effectiveExtras);
+      if (effectiveCodeSubjectDiffers) line += ' — المادة مأخوذة من الباركود';
+      const submitText = `${verifiedTitle} (${effectiveCoordinates}، ${effectiveGradeLbl}، ${effectiveSemLbl})`;
+      const metadata = buildIenMetadata(effectiveInfo, verifiedTitle);
+      if (metadata && bookEntry?.start_page) {
+        metadata.pageNumber = String(bookEntry.start_page);
+      }
       setScanSuccess(line);
       setQuestionText(submitText);
       handleFormSubmit(undefined, submitText, metadata, ienScan);

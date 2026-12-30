@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SUBJECT_MAP,
   composeIenLessonQuery,
@@ -8,7 +8,12 @@ import {
   semesterLabelAr,
   verifyDualSourceAgreement,
 } from './ienCode';
-import { findIenBookLesson } from './ienBookIndex';
+import {
+  applyIenBookEntryToInfo,
+  findIenBookLesson,
+  findIenBookLessonAsync,
+  resetRemoteIenBookIndexCache,
+} from './ienBookIndex';
 
 describe('parseIenLessonCode (strict positional regex)', () => {
   it('parses the real textbook code accurately without mistaking prefix PE for the subject', () => {
@@ -191,5 +196,93 @@ describe('findIenBookLesson (documented official book index)', () => {
 
   it('returns null for an unindexed code https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH9-L1', () => {
     expect(findIenBookLesson('https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH9-L1')).toBeNull();
+  });
+});
+
+describe('findIenBookLessonAsync (/data/ien-index/all.json + bundled fallback)', () => {
+  beforeEach(() => {
+    resetRemoteIenBookIndexCache();
+  });
+
+  it('loads /data/ien-index/all.json once, finds an all.json-only code, and returns null for an absent code', async () => {
+    const mockFetch = vi.fn(async (url: RequestInfo | URL) => {
+      expect(String(url)).toBe('/data/ien-index/all.json');
+      return {
+        ok: true,
+        json: async () => ({
+          codes: [
+            {
+              code: 'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-math-CH2-L6',
+              grade: 1,
+              semester: 2,
+              subject: 'الرياضيات',
+              chapter: 2,
+              ien_lesson: 6,
+              printed_lesson: '2-5',
+              printed_title: 'أحل المسألة',
+              start_page: 41,
+            },
+          ],
+        }),
+      } as Response;
+    });
+
+    const found = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-math-CH2-L6',
+      { fetchFn: mockFetch as unknown as typeof fetch }
+    );
+    expect(found).not.toBeNull();
+    expect(found!.printed_title).toBe('أحل المسألة');
+    expect(found!.semester).toBe(2);
+
+    // Absent code must return null and reuse the cached map (fetch called only once).
+    const missing = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-math-CH99-L99',
+      { fetchFn: mockFetch as unknown as typeof fetch }
+    );
+    expect(missing).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the bundled 57-code index when remote all.json fetch fails', async () => {
+    const failingFetch = vi.fn(async () => {
+      throw new Error('network error');
+    });
+
+    const found = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH2-L6',
+      { fetchFn: failingFetch as unknown as typeof fetch }
+    );
+    expect(found).not.toBeNull();
+    expect(found!.printed_title).toBe('جمع الكسور العشرية وطرحها');
+    expect(failingFetch).toHaveBeenCalledTimes(1);
+
+    const missing = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K05-SM1-math-CH9-L1',
+      { fetchFn: failingFetch as unknown as typeof fetch }
+    );
+    expect(missing).toBeNull();
+    expect(failingFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses index entry fields (semester and subject) as authoritative over URL segments', () => {
+    const parsed = parseIenLessonCode('https://ien.edu.sa/qr/L-GE-PE-K01-SM1-math-CH2-L6');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.semester).toBe(1);
+
+    const effective = applyIenBookEntryToInfo(parsed!, {
+      code: 'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-math-CH2-L6',
+      grade: 1,
+      semester: 2,
+      subject: 'لغتي',
+      chapter: 2,
+      ien_lesson: 6,
+      printed_lesson: '2-5',
+      printed_title: 'أحل المسألة',
+      start_page: 41,
+    });
+    expect(effective.semester).toBe(2);
+    expect(effective.subjectName).toBe('لغتي');
+    expect(effective.subjectAppId).toBe('arabic');
   });
 });
