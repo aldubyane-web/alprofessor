@@ -3,17 +3,21 @@ import { IenLessonInfo, SUBJECT_MAP } from './ienCode';
 
 export interface IenBookIndexEntry {
   code: string;
-  grade: number;
-  semester: number;
-  subject: string;
+  url?: string;
+  grade?: number;
+  semester?: number;
+  subject?: string;
   subject_code?: string;
-  chapter: number;
+  chapter?: number | null;
   chapter_title?: string;
-  ien_lesson: number;
-  printed_lesson: string | null;
+  ien_lesson?: number;
+  printed_lesson?: string | null;
   printed_title: string;
   kind?: string;
-  start_page: number;
+  start_page?: number;
+  page?: number;
+  unit?: number;
+  unit_title?: string;
   exploration_for_printed_lesson?: string;
   strategy?: string;
 }
@@ -22,9 +26,15 @@ export const REMOTE_IEN_INDEX_URL = '/data/ien-index/all.json';
 
 const IEN_BOOK_INDEX = rawIndex as IenBookIndexEntry[];
 
-const INDEX_BY_NORMALIZED_CODE = new Map<string, IenBookIndexEntry>(
-  IEN_BOOK_INDEX.map((entry) => [entry.code.trim().toLowerCase(), entry])
-);
+const INDEX_BY_NORMALIZED_CODE = new Map<string, IenBookIndexEntry>();
+for (const entry of IEN_BOOK_INDEX) {
+  if (typeof entry.code === 'string' && entry.code.trim()) {
+    INDEX_BY_NORMALIZED_CODE.set(entry.code.trim().toLowerCase(), entry);
+  }
+  if (typeof entry.url === 'string' && entry.url.trim()) {
+    INDEX_BY_NORMALIZED_CODE.set(entry.url.trim().toLowerCase(), entry);
+  }
+}
 
 let remoteIndexMap: Map<string, IenBookIndexEntry> | null = null;
 let remoteIndexLoaded = false;
@@ -39,9 +49,16 @@ function buildIndexMap(entries: unknown): Map<string, IenBookIndexEntry> | null 
     if (typeof entry.code !== 'string' || typeof entry.printed_title !== 'string') {
       continue;
     }
-    const key = entry.code.trim().toLowerCase();
-    if (!key) continue;
-    map.set(key, entry);
+    const codeKey = entry.code.trim().toLowerCase();
+    if (codeKey) {
+      map.set(codeKey, entry);
+    }
+    if (typeof entry.url === 'string') {
+      const urlKey = entry.url.trim().toLowerCase();
+      if (urlKey) {
+        map.set(urlKey, entry);
+      }
+    }
   }
   return map;
 }
@@ -72,7 +89,8 @@ export async function loadRemoteIenBookIndex(
         return null;
       }
       const json = await res.json();
-      const map = buildIndexMap(json?.codes);
+      const rawEntries = Array.isArray(json) ? json : json?.codes;
+      const map = buildIndexMap(rawEntries);
       remoteIndexMap = map;
       return map;
     } catch {
@@ -161,22 +179,22 @@ export function applyIenBookEntryToInfo(
   return {
     ...info,
     gradeNumber:
-      Number.isFinite(entry.grade) && entry.grade > 0
+      typeof entry.grade === 'number' && Number.isFinite(entry.grade) && entry.grade > 0
         ? entry.grade
         : info.gradeNumber,
     semester:
-      Number.isFinite(entry.semester) && entry.semester > 0
+      typeof entry.semester === 'number' && Number.isFinite(entry.semester) && entry.semester > 0
         ? entry.semester
         : info.semester,
     subjectCode,
     subjectName,
     subjectAppId,
     chapter:
-      Number.isFinite(entry.chapter) && entry.chapter > 0
+      typeof entry.chapter === 'number' && Number.isFinite(entry.chapter) && entry.chapter > 0
         ? entry.chapter
         : info.chapter,
     lesson:
-      Number.isFinite(entry.ien_lesson) && entry.ien_lesson > 0
+      typeof entry.ien_lesson === 'number' && Number.isFinite(entry.ien_lesson) && entry.ien_lesson > 0
         ? entry.ien_lesson
         : info.lesson,
   };

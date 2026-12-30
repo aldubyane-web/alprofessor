@@ -285,4 +285,51 @@ describe('findIenBookLessonAsync (/data/ien-index/all.json + bundled fallback)',
     expect(effective.subjectName).toBe('لغتي');
     expect(effective.subjectAppId).toBe('arabic');
   });
+
+  it('finds an entry where code is short and url has the full URL, and returns null for absent code', async () => {
+    const mockFetch = vi.fn(async () => {
+      return {
+        ok: true,
+        json: async () => ({
+          codes: [
+            {
+              code: 'L-GE-PE-K01-SM1-lang-U2-L1',
+              url: 'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-lang-U2-L1',
+              page: 102,
+              chapter: null,
+              unit: 2,
+              ien_lesson: 1,
+              printed_lesson: null,
+              printed_title: 'مدخل الوحدة: نشيد أسرتي',
+              kind: 'مدخل الوحدة',
+              unit_title: 'الوحدة الأولى: أسرتي',
+            },
+          ],
+        }),
+      } as Response;
+    });
+
+    const foundByUrl = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-lang-U2-L1',
+      { fetchFn: mockFetch as unknown as typeof fetch }
+    );
+    expect(foundByUrl).not.toBeNull();
+    expect(foundByUrl!.printed_title).toBe('مدخل الوحدة: نشيد أسرتي');
+    expect(foundByUrl!.code).toBe('L-GE-PE-K01-SM1-lang-U2-L1');
+    expect(foundByUrl!.url).toBe('https://ien.edu.sa/qr/L-GE-PE-K01-SM1-lang-U2-L1');
+
+    const foundByCode = await findIenBookLessonAsync(
+      'L-GE-PE-K01-SM1-lang-U2-L1',
+      { fetchFn: mockFetch as unknown as typeof fetch }
+    );
+    expect(foundByCode).not.toBeNull();
+    expect(foundByCode!.printed_title).toBe('مدخل الوحدة: نشيد أسرتي');
+
+    const missing = await findIenBookLessonAsync(
+      'https://ien.edu.sa/qr/L-GE-PE-K01-SM1-lang-U99-L99',
+      { fetchFn: mockFetch as unknown as typeof fetch }
+    );
+    expect(missing).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
 });
